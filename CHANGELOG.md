@@ -103,6 +103,10 @@
   thread pool, and the server makes `psycopg2` cooperative with gevent, as
   gunicorn's workers already do.
 
+### Updated
+
+- Updated Python dependencies.
+
 ## [v13.1.0](https://github.com/dallinger/dallinger/tree/v13.1.0) (2026-11-13)
 
 ### Migration Notes
