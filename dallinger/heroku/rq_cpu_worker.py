@@ -3,9 +3,11 @@
 A CPU worker runs jobs from the CPU queues one at a time, each in a process
 it forks for that job. That is how RQ enforces a job's ``job_timeout`` even
 while the job computes without waiting on the network or the database: the
-job's process gets ``SIGALRM`` when the timeout expires, and the worker kills
-it if it is still running 60 seconds later. A gevent worker can't stop such a
-job, because its timeouts fire only when the job yields. So, unlike
+job's process gets ``SIGALRM`` when the timeout expires. If it is still
+running 60 seconds later, the worker kills it at its next check, which RQ
+makes every ``job_monitoring_interval`` (30 seconds by default), so 60 to 90
+seconds after the timeout. A gevent worker can't stop such a job, because
+its timeouts fire only when the job yields. So, unlike
 ``rq_gevent_worker``, this module doesn't monkey-patch, and the worker and
 its jobs don't use gevent.
 
