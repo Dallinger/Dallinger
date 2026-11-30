@@ -414,11 +414,16 @@ def test_compose_healthchecks_use_fast_start_interval_and_slow_steady_interval(
             assert hc["interval"] == "30s"
             assert hc["start_interval"] == "2s"
             assert hc["retries"] == 3
-            assert "start_period" in hc
+            # start_period must be non-zero or Docker ignores start_interval.
+            assert hc["start_period"] in ("30s", "300s")
+    # Update this count if a new healthchecked service is added to the templates.
     assert checked == 6
 
 
 def test_redis_services_disable_rdb_snapshots_with_aof(tmp_path, stub_config):
+    from click.testing import CliRunner
+
+    docker_cli = importlib.import_module("dallinger.command_line.docker")
     from dallinger.docker.tools import DockerComposeWrapper
 
     wrapper = DockerComposeWrapper(stub_config, None, str(tmp_path), str(tmp_path))
@@ -431,9 +436,22 @@ def test_redis_services_disable_rdb_snapshots_with_aof(tmp_path, stub_config):
         yaml.safe_load((tmp_path / "docker-compose.yml").read_text()),
     ]
     for compose in composes:
-        command = compose["services"]["redis"]["command"]
-        assert "--appendonly yes" in command
-        assert '--save ""' in command
+        assert compose["services"]["redis"]["command"] == [
+            "redis-server",
+            "--appendonly",
+            "yes",
+            "--save",
+            "",
+        ]
+
+    with (
+        mock.patch.object(docker_cli.os, "system") as os_system,
+        mock.patch.object(docker_cli, "replace_outdated_postgres_container"),
+    ):
+        result = CliRunner().invoke(docker_cli.start_services)
+    assert result.exit_code == 0
+    redis_cmd = os_system.call_args_list[0].args[0]
+    assert "redis-server --appendonly yes --save ''" in redis_cmd
 
 
 def test_caddy_services_use_the_pinned_image():

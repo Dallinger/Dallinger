@@ -13,6 +13,11 @@ With regular Heroku builds this can't be guaranteed, since the code needs to be 
 An account on a docker registry is necessary to publish an experiment image.
 It's not necessary to deploy an existing image from a public registry.
 
+.. note::
+
+    Dallinger's Docker Compose templates require Docker Engine 25.0 or later
+    and Docker Compose 2.20.2 or later (for ``healthcheck.start_interval``).
+
 
 
 Local development

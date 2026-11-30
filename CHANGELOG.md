@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Migration Notes
+
+- Docker Compose healthchecks now use `start_interval`, which requires Docker
+  Engine 25.0 or later and Docker Compose 2.20.2 or later on local Docker hosts
+  and `docker-ssh` servers. Existing deployments keep their previous Compose
+  files until redeployed (or until `dallinger docker-ssh servers upgrade` for
+  the shared PostgreSQL container).
+
 ### Added
 
 - CPU job queues and the `cpu_processes_per_worker` setting (default `0`)

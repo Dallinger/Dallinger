@@ -29,7 +29,7 @@ services:
   redis:
     restart: unless-stopped
     image: redis
-    command: redis-server --appendonly yes --save ""
+    command: ["redis-server", "--appendonly", "yes", "--save", ""]
     volumes:
       - redis_data:/data
     healthcheck:
