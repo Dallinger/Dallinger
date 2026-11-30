@@ -348,7 +348,7 @@ packaging==26.3
     #   sphinx
     #   tox
     #   virtualenv
-pandas==3.1.1
+pandas==3.1.2
     # via
     #   dallinger
     #   tablib
