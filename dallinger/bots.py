@@ -162,7 +162,9 @@ class BotBase:
             consent = WebDriverWait(self.driver, 10).until(
                 EC.element_to_be_clickable((By.ID, "consent"))
             )
-            consent.click()
+            # Trigger the click directly via JS so layout shifts or window
+            # resizing can't cause a synthetic mouse click to miss.
+            self.driver.execute_script("arguments[0].click();", consent)
             logger.info("Clicked consent button.")
             participate = WebDriverWait(self.driver, 10).until(
                 EC.element_to_be_clickable((By.CLASS_NAME, "btn-success"))
@@ -172,7 +174,7 @@ class BotBase:
 
             # Extract participant_id from URL after clicking start
             if not self.participant_id:
-                # Browser has already navigated to a new page that includes participant_id in the URL
+                WebDriverWait(self.driver, 10).until(EC.staleness_of(participate))
                 url = self.driver.current_url
                 query_params = parse.parse_qs(parse.urlparse(url).query)
                 self.participant_id = self.get_from_query(

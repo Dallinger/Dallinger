@@ -79,6 +79,10 @@
 - On a warm shutdown (one SIGTERM), a worker whose greenlet pool was full
   exited without waiting for its running jobs, which were left unfinished.
   It now waits for them, as it already did when the pool had room.
+- Selenium bots (`BotBase.sign_up`) now trigger the consent button click via
+  JavaScript (`arguments[0].click()`) and wait for the start button to go
+  stale before reading `participant_id` from the URL, avoiding lost clicks
+  when the popup is still resizing or laying out.
 
 ## [v13.1.0](https://github.com/dallinger/dallinger/tree/v13.1.0) (2026-11-13)
 
