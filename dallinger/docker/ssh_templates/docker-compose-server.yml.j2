@@ -11,10 +11,11 @@ services:
       - dallinger_pg{{ postgres_major }}_data:{{ postgres_data_path }}
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER}"]
-      interval: 2s
+      interval: 30s
       timeout: 5s
-      retries: 15
+      retries: 3
       start_period: 300s
+      start_interval: 2s
     stop_grace_period: 60s
     networks:
       - dallinger

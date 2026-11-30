@@ -388,6 +388,54 @@ def test_postgres_services_run_postgres_18_without_jit(tmp_path, stub_config):
         assert "start_period" in postgres["healthcheck"]
 
 
+def test_compose_healthchecks_use_fast_start_interval_and_slow_steady_interval(
+    tmp_path, stub_config
+):
+    from dallinger.command_line.docker_ssh import DOCKER_COMPOSE_SERVER_TPL
+    from dallinger.docker.tools import DockerComposeWrapper
+
+    wrapper = DockerComposeWrapper(stub_config, None, str(tmp_path), str(tmp_path))
+    with mock.patch(
+        "dallinger.docker.tools.get_experiment_image_tag", return_value="tag"
+    ):
+        wrapper.copy_docker_compose_files()
+    composes = [
+        get_yaml({}, ingress="cloudflare"),
+        yaml.safe_load(DOCKER_COMPOSE_SERVER_TPL.render()),
+        yaml.safe_load((tmp_path / "docker-compose.yml").read_text()),
+    ]
+    checked = 0
+    for compose in composes:
+        for service in compose["services"].values():
+            hc = service.get("healthcheck")
+            if hc is None:
+                continue
+            checked += 1
+            assert hc["interval"] == "30s"
+            assert hc["start_interval"] == "2s"
+            assert hc["retries"] == 3
+            assert "start_period" in hc
+    assert checked == 6
+
+
+def test_redis_services_disable_rdb_snapshots_with_aof(tmp_path, stub_config):
+    from dallinger.docker.tools import DockerComposeWrapper
+
+    wrapper = DockerComposeWrapper(stub_config, None, str(tmp_path), str(tmp_path))
+    with mock.patch(
+        "dallinger.docker.tools.get_experiment_image_tag", return_value="tag"
+    ):
+        wrapper.copy_docker_compose_files()
+    composes = [
+        get_yaml({}, ingress="cloudflare"),
+        yaml.safe_load((tmp_path / "docker-compose.yml").read_text()),
+    ]
+    for compose in composes:
+        command = compose["services"]["redis"]["command"]
+        assert "--appendonly yes" in command
+        assert '--save ""' in command
+
+
 def test_caddy_services_use_the_pinned_image():
     from dallinger.command_line.docker_ssh import CADDY_IMAGE, DOCKER_COMPOSE_SERVER_TPL
 

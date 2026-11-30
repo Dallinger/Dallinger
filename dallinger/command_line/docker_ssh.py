@@ -3108,8 +3108,8 @@ def _start_server_services(executor):
     # only on it keeps a crash-looping Caddy or Dozzle from blocking deploys.
     # coreutils `timeout` replaces `--wait-timeout`, which needs Compose 2.17.
     # The limit must exceed the worst case of docker-compose-server.yml.j2's
-    # healthcheck: a 300 s start_period, then 15 retries that each cost the
-    # 2 s interval plus the 5 s timeout when pg_isready hangs (405 s).
+    # healthcheck: a 300 s start_period, then 3 retries that each cost the
+    # 30 s interval plus the 5 s timeout when pg_isready hangs (405 s).
     limit = 420
     executor.run(
         f"timeout {limit} {SERVER_COMPOSE} up -d --wait postgresql"

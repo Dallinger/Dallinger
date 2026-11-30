@@ -54,6 +54,12 @@
 
 ### Changed
 
+- Docker Compose healthchecks for PostgreSQL, Redis, and PgBouncer now keep a
+  2 s `start_interval` during container startup but relax their steady-state
+  `interval` to 30 s (with 3 retries), avoiding constant `runc` healthcheck
+  CPU overhead on servers running multiple experiments. Redis containers
+  started with `--appendonly yes` also pass `--save ""` to disable redundant
+  RDB snapshots alongside AOF persistence.
 - `dallinger.waitForRealtimeSession` and `dallinger.joinRealtimeSession` also
   find a session of the game type that has ended, for an hour after its
   ending is saved, so a page reloaded or opened after its game ended gets the
