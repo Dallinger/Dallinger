@@ -54,6 +54,11 @@
 
 ### Changed
 
+- Gunicorn's `when_ready` hook now runs `gc.collect()` and `gc.freeze()` after
+  `gunicorn_when_ready` and before workers fork, keeping pre-fork imports in
+  Python's permanent generation so worker garbage collection (especially Python
+  3.14's incremental GC) does not dirty copy-on-write heap pages across every
+  web worker.
 - `dallinger.waitForRealtimeSession` and `dallinger.joinRealtimeSession` also
   find a session of the game type that has ended, for an hour after its
   ending is saved, so a page reloaded or opened after its game ended gets the

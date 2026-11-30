@@ -107,6 +107,30 @@ class TestAppConfiguration:
         process_games.assert_called_once_with()
         on_sigterm.assert_called_once_with()
 
+    def test_when_ready_freezes_gc_after_experiment_hook(self, webapp):
+        from dallinger.experiment_server import gunicorn
+
+        events = []
+        arbiter = mock.Mock()
+
+        def fake_hook(name, arg):
+            events.append((name, arg))
+            return "hook-result"
+
+        with (
+            mock.patch.object(gunicorn, "experiment_hook", side_effect=fake_hook),
+            mock.patch.object(
+                gunicorn.gc, "collect", side_effect=lambda: events.append("collect")
+            ),
+            mock.patch.object(
+                gunicorn.gc, "freeze", side_effect=lambda: events.append("freeze")
+            ),
+        ):
+            result = gunicorn.when_ready(arbiter)
+
+        assert result == "hook-result"
+        assert events == [("gunicorn_when_ready", arbiter), "collect", "freeze"]
+
     @pytest.mark.timeout(10)
     def test_sigterm_runs_the_workers_handler_and_closes_the_sockets(self, webapp):
         import os
