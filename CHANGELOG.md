@@ -54,6 +54,9 @@
 
 ### Changed
 
+- The `docker_ssh_server` pytest fixture now runs a local ephemeral
+  `registry:2` container instead of pushing test images to `ttl.sh`, avoiding
+  `docker-ssh-smoke` test timeouts when `ttl.sh` is slow or unavailable.
 - `dallinger.waitForRealtimeSession` and `dallinger.joinRealtimeSession` also
   find a session of the game type that has ended, for an hour after its
   ending is saved, so a page reloaded or opened after its game ended gets the
