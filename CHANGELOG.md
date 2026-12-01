@@ -80,6 +80,10 @@
   exited without waiting for its running jobs, which were left unfinished.
   It now waits for them, as it already did when the pool had room.
 
+### Updated
+
+- Updated Python dependencies.
+
 ## [v13.1.0](https://github.com/dallinger/dallinger/tree/v13.1.0) (2026-11-13)
 
 ### Migration Notes
