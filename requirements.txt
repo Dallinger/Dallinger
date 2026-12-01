@@ -10,7 +10,7 @@ attrs==26.1.0
     # via
     #   outcome
     #   trio
-bcrypt==5.0.0
+bcrypt==5.1.0
     # via paramiko
 beautifulsoup4==4.15.0
     # via dallinger
