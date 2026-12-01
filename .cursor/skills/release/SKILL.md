@@ -317,8 +317,8 @@ See the [vX.Y.Z CHANGELOG](https://github.com/Dallinger/Dallinger/blob/release-X
 
 ## Risks & benefits
 
-Release bookkeeping; see the linked PRs for individual changes and their
-risk/benefit assessments.
+Release bookkeeping only. Each change's risks and benefits were weighed in
+its own PR; see the CHANGELOG section above.
 
 ## Known limitations
 

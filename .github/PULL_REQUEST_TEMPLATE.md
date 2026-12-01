@@ -57,7 +57,10 @@ this structure:
 
 ## Known limitations
 
-<!-- Trade-offs this PR accepts and gaps it leaves, or "None". -->
+<!--
+Specific gaps this PR leaves, with links to follow-up issues, or "None".
+Weigh the trade-offs it accepts under Risks & benefits instead.
+-->
 
 ## Testing
 
