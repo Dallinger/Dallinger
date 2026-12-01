@@ -54,6 +54,10 @@
 
 ### Changed
 
+- The pull request template (`.github/PULL_REQUEST_TEMPLATE.md`) and the
+  `branch-review` and `release` skills now include a **Risks & benefits**
+  section with **Benefits**, **Risks / trade-offs**, and a one-line **Verdict**
+  so reviewers can weigh each PR at a glance.
 - `dallinger.waitForRealtimeSession` and `dallinger.joinRealtimeSession` also
   find a session of the game type that has ended, for an hour after its
   ending is saved, so a page reloaded or opened after its game ended gets the

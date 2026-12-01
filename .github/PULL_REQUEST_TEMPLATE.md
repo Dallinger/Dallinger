@@ -40,6 +40,16 @@ mention any non-obvious design choice and any change to APIs, the data model
 or architecture. Put fixes for bugs found along the way in their own bullets.
 -->
 
+## Risks & benefits
+
+<!--
+Summarize the trade-offs so a reviewer can weigh the change at a glance:
+- **Benefits:** concrete wins (e.g. reliability, performance, simpler API).
+- **Risks / trade-offs:** regressions, coverage gaps, migration costs, or
+  coupling introduced by the change.
+- **Verdict:** one-line risk/benefit summary (e.g. "High benefit, low risk — ...").
+-->
+
 ## Known limitations
 
 <!-- Trade-offs this PR accepts and gaps it leaves, or "None". -->

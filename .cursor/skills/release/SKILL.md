@@ -315,6 +315,11 @@ Cut Dallinger X.Y.Z to PyPI and ghcr.
 Finalized the `## [vX.Y.Z]` CHANGELOG section (replaced `## [Unreleased]`).
 See the [vX.Y.Z CHANGELOG](https://github.com/Dallinger/Dallinger/blob/release-X.Y.Z/CHANGELOG.md#vxYz-YYYY-MM-DD).
 
+## Risks & benefits
+
+Release bookkeeping; see the linked PRs for individual changes and their
+risk/benefit assessments.
+
 ## Known limitations
 
 None.
