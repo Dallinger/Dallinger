@@ -43,11 +43,16 @@ or architecture. Put fixes for bugs found along the way in their own bullets.
 ## Risks & benefits
 
 <!--
-Summarize the trade-offs so a reviewer can weigh the change at a glance:
-- **Benefits:** concrete wins (e.g. reliability, performance, simpler API).
-- **Risks / trade-offs:** regressions, coverage gaps, migration costs, or
-  coupling introduced by the change.
-- **Verdict:** one-line risk/benefit summary (e.g. "High benefit, low risk — ...").
+Summarize the trade-offs so a reviewer can weigh the change at a glance, using
+this structure:
+
+**Benefits:**
+- Concrete wins (e.g. reliability, performance, simpler API).
+
+**Risks / trade-offs:**
+- Regressions, coverage gaps, migration costs, or coupling introduced.
+
+**Verdict:** One-line risk/benefit summary (e.g. "High benefit, low risk — ...").
 -->
 
 ## Known limitations
