@@ -41,7 +41,7 @@ click==8.5.1
     #   rq
 croniter==7.0.0
     # via rq
-cryptography==50.0.2
+cryptography==51.0.0
     # via paramiko
 faker==40.54.0
     # via dallinger
