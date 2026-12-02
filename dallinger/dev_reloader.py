@@ -10,6 +10,8 @@ in bursts, so other players' movement stalls or jumps.
 
 :func:`scan_in_a_thread` makes the reloader do its scan in a thread of
 gevent's thread pool, a real thread, so the hub keeps serving while it runs.
+If ``watchdog`` is installed, Werkzeug uses its watchdog reloader instead of
+the stat reloader, so this patch doesn't apply and no warning is shown.
 """
 
 import logging

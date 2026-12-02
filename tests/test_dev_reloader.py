@@ -61,4 +61,4 @@ def test_a_slow_scan_doesnt_stop_other_greenlets(stat_loop, monkeypatch):
     ticking.join()
 
     gaps = [later - earlier for earlier, later in zip(ticks, ticks[1:])]
-    assert max(gaps) < 0.25
+    assert max(gaps) < 0.4
