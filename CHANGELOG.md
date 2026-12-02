@@ -11,6 +11,89 @@
   movement stalled or jumped. The reloader now scans in a thread of gevent's
   thread pool, and the server makes `psycopg2` cooperative with gevent, as
   gunicorn's workers already do.
+### Added
+
+- CPU job queues and the `cpu_processes_per_worker` setting (default `0`)
+  for jobs that compute for long, such as audio analyses. A worker runs up
+  to `worker_greenlets_per_process` jobs at once, and a job that computes
+  without waiting on the network or the database stalls all of them,
+  including jobs holding database locks that requests are waiting for.
+  Each worker process starts `cpu_processes_per_worker` CPU workers beside
+  it, which take jobs one at a time from `get_queue("cpu_high")`, then
+  `"cpu"`, then `"cpu_low"`, like the `high`, `default` and `low` queues.
+  A CPU worker runs each job in a process of its own, so it stops the job
+  at its `job_timeout` (RQ's default is 3 minutes) even while it computes.
+  While the setting is `0`, the ordinary workers run CPU jobs too, after
+  their other queues, and can't stop them at their timeout while they
+  compute. On shutdown, a CPU worker finishes its running job even if it
+  gets more than one signal, unless the platform kills it. Docker worker
+  containers now get 30 seconds to stop, as on Heroku.
+- A real-time game type can define `handle_ending(session_row)`, which
+  Dallinger calls once per session when it writes the session's ending, after
+  the session's effects, however the session ended, including at its
+  `max_duration`. Like `handle_effect`, it runs on a worker and its database
+  changes are saved together with the ending, so a game can record each
+  player's result from the outcome without a separate job.
+- A socket's `predict` option gets a third argument, `sentAt`: the session
+  time when the page sent the message, or `null` if it wasn't known yet. It
+  stays the same each time the message is predicted again after a new view,
+  so a prediction can say when something happens, such as when a moving
+  piece arrives.
+- Players can join a real-time session while it's played, and finish before
+  it ends. `add_realtime_player(session_id, participant)` adds a player to a
+  running session, and the game type's new `on_add(state, player_id, now)`
+  makes room for them. A game type's new `is_done(state, player_id)` can end
+  one player's game early, and the new
+  `handle_player_ending(session_row, player_id, ending)` can pay them. Their
+  pages get the same frames as for the session's ending, so page code needs
+  no change. See
+  [Players Who Join or Finish During a Session](https://dallinger.readthedocs.io/latest/realtime_games.html#players-who-join-or-finish-during-a-session)
+  for how this works with `members`, `join_timeout` and payment.
+- Real-time runners count what they do in redis, for load tests:
+  `realtime_runner_stats()` returns how many runners are running, how long
+  they were busy, and for each game type, its passes, the time they took,
+  and how many ticks ran, and how many messages from pages were applied,
+  within each range of delay.
+- A real-time game type can define `end_reason(state)`, which gives the
+  session's end reason once `is_over` returns true, such as `"timeout"` for
+  a limit the game keeps itself, instead of `"finished"`. Likewise,
+  `done_reason(state, player_id)` gives a player's reason once `is_done`
+  returns true for them, instead of `"done"`. Both must return a non-empty
+  string, or the session fails.
+
+### Changed
+
+- `/branch-review` rates a missing test medium only when no test exercises
+  the changed behavior, or when a likely regression with real consequences
+  would pass the tests. A test that could be stronger is low. In the
+  `branch-review-loop` skill, a commit that only adds or changes tests no
+  longer restarts the count of clean reviews; one made after both clean
+  reviews gets a review of that commit only.
+- `dallinger.waitForRealtimeSession` and `dallinger.joinRealtimeSession` also
+  find a session of the game type that has ended, for an hour after its
+  ending is saved, so a page reloaded or opened after its game ended gets the
+  saved ending instead of waiting forever. This includes a player added just
+  before the session ended and a player who finished early. Before, they
+  found only running sessions. A page that waits for a later session than
+  one it has played passes that session as `afterSession`, as the docs
+  already advised, or it now joins the ended session again.
+
+### Fixed
+
+- A worker whose jobs fill its pool stays registered with RQ for as long as
+  those jobs may run. Before, its registration could lapse after the worker
+  TTL plus 60 seconds, so a long job's worker disappeared from RQ's list of
+  workers.
+- A real-time game's `handle_effect` can use savepoints
+  (`db.session.begin_nested()`). Before, closing one failed the session as
+  if the handler had committed. A handler that leaves a savepoint open now
+  fails the session, instead of its changes being lost or partly saved.
+- The development server starts its worker and clock with auto-reload off
+  (`FLASK_RUN_RELOAD=false` or `flask run --no-reload`). Before, it served
+  pages but never ran jobs, so, for example, the experiment never launched.
+- On a warm shutdown (one SIGTERM), a worker whose greenlet pool was full
+  exited without waiting for its running jobs, which were left unfinished.
+  It now waits for them, as it already did when the pool had room.
 
 ## [v13.1.0](https://github.com/dallinger/dallinger/tree/v13.1.0) (2026-11-13)
 
