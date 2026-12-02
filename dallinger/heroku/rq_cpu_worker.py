@@ -11,6 +11,14 @@ its timeouts fire only when the job yields. So, unlike
 ``rq_gevent_worker``, this module doesn't monkey-patch, and the worker and
 its jobs don't use gevent.
 
+RQ ends the job's process with ``os._exit``, which, unlike a normal exit,
+doesn't wait for the process's other threads, so it would stop a thread
+the job started, such as one that saves a file in the background, part way
+through. The job's process therefore waits for the non-daemon threads the
+job started before it exits. Their time counts towards the job's timeout:
+the worker kills the job's process, threads and all, 60 to 90 seconds after
+it.
+
 A CPU worker shares its dyno or container with the ordinary worker that
 started it, and on shutdown it and its job's process can get ``SIGTERM``
 more than once: Heroku sends it to every process, and the ordinary worker
@@ -20,6 +28,7 @@ both.
 """
 
 import signal
+import threading
 
 from rq.worker import Worker, signal_name
 
@@ -55,3 +64,12 @@ class CPUWorker(Worker):
         # The job's process must not use the worker's database connections.
         db.engine.dispose(close=False)
         super().main_work_horse(job, queue)
+
+    def perform_job(self, *args, **kwargs):
+        """Run the job, then wait for the non-daemon threads it started."""
+        try:
+            return super().perform_job(*args, **kwargs)
+        finally:
+            for thread in threading.enumerate():
+                if thread is not threading.current_thread() and not thread.daemon:
+                    thread.join()
