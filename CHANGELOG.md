@@ -54,6 +54,11 @@
 
 ### Changed
 
+- Gunicorn's `when_ready` hook now runs `gc.collect()` and `gc.freeze()` after
+  `gunicorn_when_ready` and before workers fork, keeping pre-fork imports in
+  Python's permanent generation so worker garbage collection (especially Python
+  3.14's incremental GC) does not dirty copy-on-write heap pages across every
+  web worker.
 - `/branch-review` rates a missing test medium only when no test exercises
   the changed behavior, or when a likely regression with real consequences
   would pass the tests. A test that could be stronger is low. In the
