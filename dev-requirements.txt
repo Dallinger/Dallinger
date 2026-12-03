@@ -184,7 +184,7 @@ ipython==9.18.1
     #   ipykernel
     #   ipywidgets
     #   jupyter-console
-ipython-pygments-lexers==1.1.1
+ipython-pygments-lexers==1.2.0
     # via ipython
 ipywidgets==8.1.9
     # via jupyter
