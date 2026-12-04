@@ -94,7 +94,7 @@ class MissingConstraintsFileError(ConstraintsCliError, FileNotFoundError):
 
 
 class InvalidConstraintsUrlError(ConstraintsCliError, ValueError):
-    """Raised when an additional constraints URL contains credentials or query parameters."""
+    """Raised when an additional constraints URL is invalid or contains credentials or query parameters."""
 
 
 @click.group()
@@ -351,8 +351,15 @@ def ensure_constraints_file_presence(
 
 def _validate_constraints(constraints: List[str]) -> None:
     for constraint in constraints:
-        if re.match(r"^[a-z][a-z0-9+.-]*://", constraint, re.IGNORECASE):
-            parsed = urlsplit(constraint)
+        stripped = constraint.lstrip()
+        if re.match(r"^[a-z][a-z0-9+.-]*://", stripped, re.IGNORECASE):
+            try:
+                parsed = urlsplit(stripped)
+                _ = parsed.port
+            except ValueError as exc:
+                raise InvalidConstraintsUrlError(
+                    "Constraints URL is invalid and could not be parsed."
+                ) from exc
             if (
                 parsed.username is not None
                 or parsed.password is not None
@@ -362,6 +369,10 @@ def _validate_constraints(constraints: List[str]) -> None:
                     "Constraints URLs with credentials or query parameters are "
                     "not allowed because uv writes constraint URLs into "
                     "constraints.txt and logs."
+                )
+            if constraint != constraint.strip():
+                raise InvalidConstraintsUrlError(
+                    "Constraints URL must not contain leading or trailing whitespace."
                 )
             continue
         if not Path(constraint).is_file():
