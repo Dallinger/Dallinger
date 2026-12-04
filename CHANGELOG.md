@@ -13,7 +13,9 @@
   use it to lock the packages that Dallinger doesn't pin to the versions its
   own CI tested. A missing path or a URL with credentials or query parameters
   stops the command with an error. Changing one of these files doesn't make
-  `constraints.txt` stale; regenerate it with `dallinger constraints generate`.
+  `constraints.txt` stale; regenerate it with
+  `dallinger constraints generate --constraint <file>` (repeating
+  `--constraint` for each file).
 - CPU job queues and the `cpu_processes_per_worker` setting (default `0`)
   for jobs that compute for long, such as audio analyses. A worker runs up
   to `worker_greenlets_per_process` jobs at once, and a job that computes

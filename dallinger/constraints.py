@@ -356,10 +356,10 @@ def _validate_constraints(constraints: List[str]) -> None:
             try:
                 parsed = urlsplit(stripped)
                 _ = parsed.port
-            except ValueError as exc:
+            except ValueError:
                 raise InvalidConstraintsUrlError(
                     "Constraints URL is invalid and could not be parsed."
-                ) from exc
+                ) from None
             if (
                 parsed.username is not None
                 or parsed.password is not None

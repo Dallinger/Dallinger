@@ -3,6 +3,7 @@ import logging
 import os
 import platform
 import re
+import traceback
 from pathlib import Path
 from unittest.mock import patch
 
@@ -536,6 +537,11 @@ def test_constraints_cli_accepts_repeated_constraint_option(
             "secret-token",
             "invalid",
         ),
+        (
+            "https://example.com:secret-port/c.txt",
+            "secret-port",
+            "invalid",
+        ),
     ],
 )
 def test_constraints_rejects_urls_with_credentials_or_query_parameters(
@@ -549,6 +555,9 @@ def test_constraints_rejects_urls_with_credentials_or_query_parameters(
                 generate_constraints(constraints=[url])
             assert expected_message in str(exc_info.value)
             assert secret not in str(exc_info.value)
+            assert exc_info.value.__cause__ is None
+            formatted_tb = "".join(traceback.format_exception(exc_info.value))
+            assert secret not in formatted_tb
 
             result = CliRunner().invoke(
                 dallinger_cli,
