@@ -1176,26 +1176,38 @@ def test_revoked_known_hosts_pattern_negation_and_hashed_matching(
         f"@revoked *.lab.example,!keep.lab.example {line_key}\n"
         f"@revoked !exempt.org,*.org {line_key}\n"
         f"@revoked !solo.example {line_key}\n"
+        f"@revoked Exact.Case.Example {line_key}\n"
+        f"@revoked   spaced.example\t\t{key.get_name()}   {key.get_base64()}  comment with spaces\n"
         f"@revoked {hashed} {line_key}\n"
         f"@revoked {hashed_port} {line_key}\n"
     )
 
     host_keys = docker_ssh._new_ssh_client().get_host_keys()
 
-    # '*' wildcard matches subdomains and treats '.' literally.
+    # '*' wildcard matches subdomains and treats '.' literally (case-insensitively).
     assert host_keys.is_revoked("a.revoked.example", key)
+    assert host_keys.is_revoked("A.REVOKED.EXAMPLE", key)
     assert host_keys.is_revoked("sub.a.revoked.example", key)
     assert not host_keys.is_revoked("revoked.example", key)
     assert not host_keys.is_revoked("aXrevoked.example", key)
 
+    # Literal matching is case-insensitive.
+    assert host_keys.is_revoked("exact.case.example", key)
+    assert host_keys.is_revoked("EXACT.CASE.EXAMPLE", key)
+
+    # Repeated spaces/tabs between @revoked fields parse cleanly.
+    assert host_keys.is_revoked("spaced.example", key)
+
     # '?' wildcard matches exactly one character.
     assert host_keys.is_revoked("host1.example", key)
+    assert host_keys.is_revoked("HOST1.EXAMPLE", key)
     assert not host_keys.is_revoked("host.example", key)
     assert not host_keys.is_revoked("host12.example", key)
 
     # Negated patterns exclude hosts regardless of order and never match alone.
     assert host_keys.is_revoked("bad.lab.example", key)
     assert not host_keys.is_revoked("keep.lab.example", key)
+    assert not host_keys.is_revoked("KEEP.LAB.EXAMPLE", key)
     assert host_keys.lookup("bad.lab.example") is None
     assert host_keys.check("keep.lab.example", key)
     assert host_keys.is_revoked("other.org", key)
@@ -1281,6 +1293,129 @@ def test_fresh_known_hosts_creation_and_write_failure_propagates(tmp_path, monke
     with pytest.raises(PermissionError):
         client._policy.missing_host_key(client, "fail.example", other_key)
     assert client.get_host_keys().lookup("fail.example") is None
+
+
+@pytest.mark.parametrize("hashed_pin", [False, True])
+def test_revoked_only_pin_requires_confirmation_for_replacement_key(
+    tmp_path, monkeypatch, hashed_pin
+):
+    docker_ssh = importlib.import_module("dallinger.command_line.docker_ssh")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    known_hosts = tmp_path / ".ssh" / "known_hosts"
+    known_hosts.parent.mkdir()
+    revoked_key = docker_ssh.paramiko.ECDSAKey.generate()
+    replacement_key = docker_ssh.paramiko.ECDSAKey.generate()
+    pin_host = (
+        docker_ssh.paramiko.HostKeys.hash_host("rev.example")
+        if hashed_pin
+        else "rev.example"
+    )
+    initial = (
+        f"{pin_host} {revoked_key.get_name()} {revoked_key.get_base64()}\n"
+        f"@revoked rev.example {revoked_key.get_name()} {revoked_key.get_base64()}\n"
+    )
+    known_hosts.write_text(initial)
+
+    pem_path = tmp_path / "server.pem"
+    pem_path.write_text("dummy")
+    monkeypatch.setattr(docker_ssh, "get_server_pem_path", lambda: pem_path)
+    monkeypatch.setattr(docker_ssh, "_open_ssh_socket", lambda host, port: mock.Mock())
+
+    def fake_connect(self, **kwargs):
+        if self.get_host_keys().lookup("rev.example") is None:
+            self._policy.missing_host_key(self, "rev.example", replacement_key)
+        self._transport = mock.Mock()
+
+    monkeypatch.setattr(docker_ssh.paramiko.SSHClient, "connect", fake_connect)
+
+    # Declining confirmation aborts without trusting or appending the replacement key.
+    confirm_no = mock.Mock(return_value=False)
+    monkeypatch.setattr(docker_ssh.click, "confirm", confirm_no)
+    with pytest.raises(docker_ssh.click.Abort):
+        docker_ssh._connect_ssh_client("rev.example", user="root")
+    confirm_no.assert_called_once()
+    assert known_hosts.read_text() == initial
+
+    # Confirming removes the stale pin via ssh-keygen -R and appends the replacement key.
+    confirm_yes = mock.Mock(return_value=True)
+    monkeypatch.setattr(docker_ssh.click, "confirm", confirm_yes)
+    client = docker_ssh._connect_ssh_client("rev.example", user="root")
+    confirm_yes.assert_called_once()
+    assert client.get_host_keys().check("rev.example", replacement_key)
+    lines = known_hosts.read_text().splitlines()
+    assert (
+        f"rev.example {replacement_key.get_name()} {replacement_key.get_base64()}"
+        in lines
+    )
+    assert (
+        f"@revoked rev.example {revoked_key.get_name()} {revoked_key.get_base64()}"
+        in lines
+    )
+    assert (
+        f"{pin_host} {revoked_key.get_name()} {revoked_key.get_base64()}" not in lines
+    )
+
+
+def test_corrupt_ordinary_known_hosts_entry_raises_invalid_host_key(
+    tmp_path, monkeypatch
+):
+    docker_ssh = importlib.import_module("dallinger.command_line.docker_ssh")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    known_hosts = tmp_path / ".ssh" / "known_hosts"
+    known_hosts.parent.mkdir()
+    known_hosts.write_text("corrupt.example ssh-ed25519 not-valid-base64!!!\n")
+
+    with pytest.raises(docker_ssh.paramiko.hostkeys.InvalidHostKey):
+        docker_ssh._new_ssh_client()
+
+
+def test_confirmed_key_rotation_preserves_unrelated_and_special_known_hosts_lines(
+    tmp_path, monkeypatch
+):
+    docker_ssh = importlib.import_module("dallinger.command_line.docker_ssh")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    known_hosts = tmp_path / ".ssh" / "known_hosts"
+    known_hosts.parent.mkdir()
+    lab_key = "AAAAC3NzaC1lZDI1NTE5AAAAIGNBMWTj48duOhAiibcPE2mPiBF0SWGH7J6y/uPvmAnX"
+    old_key = docker_ssh.paramiko.ECDSAKey.generate()
+    new_key = docker_ssh.paramiko.ECDSAKey.generate()
+    comment_line = "# lab servers"
+    ca_line = f"@cert-authority *.lab.example ssh-ed25519 {lab_key}"
+    sk_line = f"pc.lab.example sk-ssh-ed25519@openssh.com {lab_key}"
+    other_line = f"other.example ssh-ed25519 {lab_key}"
+    old_line = f"rotate.example {old_key.get_name()} {old_key.get_base64()}"
+    known_hosts.write_text(
+        f"{comment_line}\n{ca_line}\n{sk_line}\n{other_line}\n{old_line}\n"
+    )
+
+    pem_path = tmp_path / "server.pem"
+    pem_path.write_text("dummy")
+    monkeypatch.setattr(docker_ssh, "get_server_pem_path", lambda: pem_path)
+    monkeypatch.setattr(docker_ssh, "_open_ssh_socket", lambda host, port: mock.Mock())
+    monkeypatch.setattr(docker_ssh.click, "confirm", mock.Mock(return_value=True))
+
+    def fake_connect(self, **kwargs):
+        existing = self.get_host_keys().lookup("rotate.example")
+        if existing is not None:
+            expected = next(iter(existing.values()))
+            raise docker_ssh.paramiko.ssh_exception.BadHostKeyException(
+                "rotate.example", new_key, expected
+            )
+        self._policy.missing_host_key(self, "rotate.example", new_key)
+        self._transport = mock.Mock()
+
+    monkeypatch.setattr(docker_ssh.paramiko.SSHClient, "connect", fake_connect)
+
+    client = docker_ssh._connect_ssh_client("rotate.example", user="root")
+    assert client.get_host_keys().check("rotate.example", new_key)
+
+    lines = known_hosts.read_text().splitlines()
+    assert comment_line in lines
+    assert ca_line in lines
+    assert sk_line in lines
+    assert other_line in lines
+    assert old_line not in lines
+    assert f"rotate.example {new_key.get_name()} {new_key.get_base64()}" in lines
 
 
 def _client_refusing_sessions(docker_ssh, error, connection_dies):
