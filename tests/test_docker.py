@@ -1263,6 +1263,40 @@ def _refused_connection(**kwargs):
     paramiko.SSHClient().connect("127.0.0.1", port=port, timeout=5)
 
 
+def test_an_unresolved_ec2_dns_name_suggests_the_instances_aws_hostname(
+    monkeypatch,
+):
+    import socket
+
+    docker_ssh = importlib.import_module("dallinger.command_line.docker_ssh")
+    aws = "ec2-203-0-113-10.compute-1.amazonaws.com"
+    hosts = {
+        aws: {"host": aws, "ec2_instance_id": "i-1"},
+        "lab.example": {"host": "lab.example", "ec2_instance_id": "i-1"},
+    }
+    monkeypatch.setattr(docker_ssh, "get_configured_hosts", lambda: hosts)
+    with pytest.raises(socket.gaierror) as error:
+        _unknown_host()
+
+    message = docker_ssh._ssh_failure_message(error.value, "lab.example", "ubuntu")
+
+    assert "can't find a host called lab.example." in message
+    assert f"try --server {aws}." in message
+
+    # An AWS hostname lookup failure must not trigger the custom-DNS cache hint.
+    aws_message = docker_ssh._ssh_failure_message(error.value, aws, "ubuntu")
+    assert f"can't find a host called {aws}." in aws_message
+    assert "--server" not in aws_message
+    assert "last 15 minutes" not in aws_message
+
+    # Without a matching *.amazonaws.com entry, fall back to the standard message.
+    del hosts[aws]
+    hosts["other.example"] = {"host": "other.example", "ec2_instance_id": "i-1"}
+    assert "--server" not in docker_ssh._ssh_failure_message(
+        error.value, "lab.example", "ubuntu"
+    )
+
+
 @pytest.mark.parametrize(
     "error, expected",
     [
