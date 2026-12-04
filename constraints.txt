@@ -92,7 +92,7 @@ coverage-pth==0.0.2
     # via dallinger
 croniter==7.0.0
     # via rq
-cryptography==50.0.2
+cryptography==51.0.1
     # via paramiko
 debugpy==1.8.22
     # via ipykernel
