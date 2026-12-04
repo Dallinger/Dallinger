@@ -73,7 +73,7 @@ heroku3==5.2.1
     # via dallinger
 honcho==2.0.0
     # via dallinger
-idna==3.20
+idna==3.21
     # via
     #   requests
     #   trio
