@@ -682,7 +682,12 @@ def test_build_cache_is_pruned_in_one_server_command(tmp_path, monkeypatch):
     home = set_up_server(
         tmp_path,
         monkeypatch,
-        docker_cases='  *"id=^used$"*)\n    echo "in use" >&2; exit 1;;\n',
+        docker_cases=(
+            '  *"id=^used$"*)\n'
+            '    echo "in use" >&2; exit 1;;\n'
+            '  "builder prune "*)\n'
+            '    [ "$BUILDX_BUILDER" = "default" ] || { echo "wrong builder" >&2; exit 1; };;\n'
+        ),
     )
     executor = docker_ssh.Executor()
     run_with_status = mock.Mock(wraps=executor.run_with_status)
@@ -692,10 +697,71 @@ def test_build_cache_is_pruned_in_one_server_command(tmp_path, monkeypatch):
 
     assert failures == {"used": "in use"}
     run_with_status.assert_called_once()
+    assert "export BUILDX_BUILDER=default" in run_with_status.call_args.args[0]
     assert docker_calls(home).splitlines() == [
         f"builder prune --force --filter id=^{cache_id}$"
         for cache_id in ("new", "used", "old")
     ]
+
+
+def test_build_cache_prune_batches_large_record_lists(tmp_path, monkeypatch):
+    home = set_up_server(tmp_path, monkeypatch)
+    executor = docker_ssh.Executor()
+    run_with_status = mock.Mock(wraps=executor.run_with_status)
+    monkeypatch.setattr(executor, "run_with_status", run_with_status)
+    monkeypatch.setattr(docker_ssh, "BUILD_CACHE_PRUNE_BATCH_SIZE", 2)
+
+    cache_ids = ["id1", "id2", "id3", "id4", "id5"]
+    failures = docker_ssh._prune_build_cache(executor, cache_ids)
+
+    assert failures == {}
+    assert run_with_status.call_count == 3
+    for call in run_with_status.call_args_list:
+        script = call.args[0]
+        assert script.startswith("export BUILDX_BUILDER=default\n")
+        assert script.count("docker builder prune") <= 2
+    assert docker_calls(home).splitlines() == [
+        f"builder prune --force --filter id=^{cache_id}$" for cache_id in cache_ids
+    ]
+
+
+def test_destroy_warns_when_build_cache_prune_command_exits_nonzero(
+    build_cache, server, monkeypatch, capsys
+):
+    build_cache.build("myapp", {"deps": "base"})
+    monkeypatch.setattr(
+        build_cache,
+        "run_prunes",
+        mock.Mock(return_value=(126, "", "bash: docker: Permission denied\n")),
+    )
+
+    docker_ssh.destroy.callback(server="lab", app="myapp")
+
+    out = capsys.readouterr().out
+    assert "Warning: could not remove the build cache of myapp:" in out
+    assert "exit status 126" in out
+    assert "bash: docker: Permission denied" in out
+    assert "Removed the build cache" not in out
+    assert (server / "dallinger/build-cache-leftovers").read_text() == "deps\n"
+
+
+def test_destroy_keeps_record_and_omits_total_when_post_prune_listing_fails(
+    build_cache, server, monkeypatch, capsys
+):
+    build_cache.build("myapp", {"deps": "base", "code": "deps"})
+    sizes = dict.fromkeys(build_cache.records, 1.5e9)
+    monkeypatch.setattr(
+        docker_ssh,
+        "_build_cache_sizes",
+        mock.Mock(side_effect=[sizes, RuntimeError("connection lost")]),
+    )
+
+    docker_ssh.destroy.callback(server="lab", app="myapp")
+
+    out = capsys.readouterr().out
+    assert "could not remove the build cache of myapp: connection lost" in out
+    assert "Removed the build cache" not in out
+    assert (server / "dallinger/build-cache-leftovers").read_text() == "code\ndeps\n"
 
 
 def test_destroy_prunes_only_the_exact_recorded_id(build_cache, server):

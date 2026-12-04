@@ -2736,6 +2736,9 @@ BUILD_CACHE_IDS_FILE = "build-cache-ids"
 # because an image or another app's build still used them. Each destroy tries
 # them again.
 BUILD_CACHE_LEFTOVERS = "build-cache-leftovers"
+# Maximum number of cache records pruned per SSH command, keeping each command
+# well under the remote shell's argument-length limit.
+BUILD_CACHE_PRUNE_BATCH_SIZE = 100
 
 
 def _build_cache_ids(docker_client):
@@ -2821,26 +2824,49 @@ def _format_bytes(size):
     return f"{size / 1e9:.1f} GB" if size >= 1e9 else f"{size / 1e6:.0f} MB"
 
 
-def _prune_build_cache(executor, cache_ids):
-    """Prune the build cache records ``cache_ids`` in order, in one SSH command.
+def _prune_build_cache(executor, cache_ids, batch_size=None):
+    """Prune the build cache records ``cache_ids`` in order, in batched SSH commands.
 
     Docker over SSH logs in again for every request, which takes seconds per
-    record. A prune without ``--all`` skips records that an existing image
-    shares, which keeps the cache of other apps' images. The daemon takes one
-    ``id`` per prune and matches it as a regular expression, hence the
-    anchors. Returns the error of each prune that failed, by id.
+    record. Batching caps each remote command's size so large caches don't hit
+    the shell's argument-length limit. ``BUILDX_BUILDER=default`` targets the
+    daemon's default builder (the same one ``_build_cache_sizes`` lists), while
+    classic Docker ignores it. A prune without ``--all`` skips records that an
+    existing image shares, which keeps the cache of other apps' images. The
+    daemon takes one ``id`` per prune and matches it as a regular expression,
+    hence the anchors. Returns the error of each prune that failed, by id.
     """
     if not cache_ids:
         return {}
-    script = "\n".join(
-        f"out=$(docker builder prune --force "
-        f"--filter {quote(f'id=^{re.escape(cache_id)}$')} 2>&1) || "
-        f"printf '%s\\t%s\\n' {quote(cache_id)} \"$(printf %s \"$out\" | tr '\\n' ' ')\""
-        for cache_id in cache_ids
-    )
-    _, stdout, _ = executor.run_with_status(script)
-    failures = (line.split("\t", 1) for line in stdout.splitlines() if "\t" in line)
-    return {cache_id: error for cache_id, error in failures}
+    if batch_size is None:
+        batch_size = BUILD_CACHE_PRUNE_BATCH_SIZE
+    failures = {}
+    for start in range(0, len(cache_ids), batch_size):
+        batch = cache_ids[start : start + batch_size]
+        script = "\n".join(
+            [
+                "export BUILDX_BUILDER=default",
+                *(
+                    f"out=$(docker builder prune --force "
+                    f"--filter {quote(f'id=^{re.escape(cache_id)}$')} 2>&1) || "
+                    f"printf '%s\\t%s\\n' {quote(cache_id)} "
+                    f"\"$(printf %s \"$out\" | tr '\\n' ' ')\""
+                    for cache_id in batch
+                ),
+            ]
+        )
+        status, stdout, stderr = executor.run_with_status(script)
+        for line in stdout.splitlines():
+            if "\t" in line:
+                cache_id, error = line.split("\t", 1)
+                failures[cache_id] = error
+        if status != 0:
+            detail = stderr.strip() or stdout.strip()
+            message = f"build cache prune command failed with exit status {status}"
+            if detail:
+                message = f"{message}: {detail}"
+            raise RuntimeError(message)
+    return failures
 
 
 def _prune_app_build_cache(executor, app, server):
