@@ -57,6 +57,17 @@
 - The `docker_ssh_server` pytest fixture now runs a local ephemeral
   `registry:2` container instead of pushing test images to `ttl.sh`, avoiding
   `docker-ssh-smoke` test timeouts when `ttl.sh` is slow or unavailable.
+- Gunicorn's `when_ready` hook now runs `gc.collect()` and `gc.freeze()` after
+  `gunicorn_when_ready` and before workers fork, keeping pre-fork imports in
+  Python's permanent generation so worker garbage collection (especially Python
+  3.14's incremental GC) does not dirty copy-on-write heap pages across every
+  web worker.
+- `/branch-review` rates a missing test medium only when no test exercises
+  the changed behavior, or when a likely regression with real consequences
+  would pass the tests. A test that could be stronger is low. In the
+  `branch-review-loop` skill, a commit that only adds or changes tests no
+  longer restarts the count of clean reviews; one made after both clean
+  reviews gets a review of that commit only.
 - `dallinger.waitForRealtimeSession` and `dallinger.joinRealtimeSession` also
   find a session of the game type that has ended, for an hour after its
   ending is saved, so a page reloaded or opened after its game ended gets the
@@ -82,6 +93,13 @@
 - On a warm shutdown (one SIGTERM), a worker whose greenlet pool was full
   exited without waiting for its running jobs, which were left unfinished.
   It now waits for them, as it already did when the pool had room.
+- `dallinger develop debug` no longer pauses about once a second while its
+  reloader checks files for changes, and no longer pauses for each PostgreSQL
+  query. Either pause held back every real-time view the server relayed, so
+  a game that ticks reached its pages late and in bursts, and other players'
+  movement stalled or jumped. The reloader now scans in a thread of gevent's
+  thread pool, and the server makes `psycopg2` cooperative with gevent, as
+  gunicorn's workers already do.
 
 ## [v13.1.0](https://github.com/dallinger/dallinger/tree/v13.1.0) (2026-11-13)
 
