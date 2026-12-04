@@ -1078,6 +1078,110 @@ def test_a_new_host_key_is_appended_without_rewriting_known_hosts(
     assert host_keys.lookup("[new.example]:2222")
 
 
+def test_revoked_host_key_is_rejected(tmp_path, monkeypatch):
+    docker_ssh = importlib.import_module("dallinger.command_line.docker_ssh")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    known_hosts = tmp_path / ".ssh" / "known_hosts"
+    known_hosts.parent.mkdir()
+    revoked_key = docker_ssh.paramiko.ECDSAKey.generate()
+    line_key = f"{revoked_key.get_name()} {revoked_key.get_base64()}"
+
+    # Revoked with no normal entry (first-use path).
+    known_hosts.write_text(f"@revoked [rev.example]:2222 {line_key}\n")
+    client = docker_ssh._new_ssh_client()
+    with pytest.raises(docker_ssh.paramiko.SSHException, match="revoked"):
+        client._policy.missing_host_key(client, "[rev.example]:2222", revoked_key)
+    assert client.get_host_keys().lookup("[rev.example]:2222") is None
+    assert known_hosts.read_text() == f"@revoked [rev.example]:2222 {line_key}\n"
+
+    # Revoked even when a normal entry also exists (including hashed hostname).
+    hashed = docker_ssh.paramiko.HostKeys.hash_host("both.example")
+    known_hosts.write_text(f"{hashed} {line_key}\n@revoked both.example {line_key}\n")
+    client = docker_ssh._new_ssh_client()
+    assert client.get_host_keys().lookup("both.example") is None
+    assert not client.get_host_keys().check("both.example", revoked_key)
+    with pytest.raises(docker_ssh.paramiko.SSHException, match="revoked"):
+        client._policy.missing_host_key(client, "both.example", revoked_key)
+
+    # Unparseable @revoked line fails closed.
+    known_hosts.write_text("@revoked broken-line\n")
+    with pytest.raises(docker_ssh.paramiko.SSHException, match="@revoked"):
+        docker_ssh._new_ssh_client()
+
+
+def test_unreadable_known_hosts_fails_closed(tmp_path, monkeypatch):
+    docker_ssh = importlib.import_module("dallinger.command_line.docker_ssh")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    known_hosts = tmp_path / ".ssh" / "known_hosts"
+    known_hosts.parent.mkdir()
+    known_hosts.write_text("")
+
+    orig_read_text = docker_ssh.Path.read_text
+
+    def raise_permission_error(self, *args, **kwargs):
+        if self == known_hosts:
+            raise PermissionError("Permission denied")
+        return orig_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(docker_ssh.Path, "read_text", raise_permission_error)
+    with pytest.raises(PermissionError):
+        docker_ssh._new_ssh_client()
+
+
+def test_known_hosts_strips_leading_whitespace_and_first_pin_wins(
+    tmp_path, monkeypatch
+):
+    docker_ssh = importlib.import_module("dallinger.command_line.docker_ssh")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    known_hosts = tmp_path / ".ssh" / "known_hosts"
+    known_hosts.parent.mkdir()
+    first_key = docker_ssh.paramiko.ECDSAKey.generate()
+    second_key = docker_ssh.paramiko.ECDSAKey.generate()
+    known_hosts.write_text(
+        f"  dup.example {first_key.get_name()} {first_key.get_base64()}\n"
+        f"dup.example {second_key.get_name()} {second_key.get_base64()}\n"
+    )
+
+    client = docker_ssh._new_ssh_client()
+    host_keys = client.get_host_keys()
+    assert (
+        host_keys.lookup("dup.example")[first_key.get_name()].get_base64()
+        == first_key.get_base64()
+    )
+    assert host_keys.check("dup.example", first_key)
+    assert not host_keys.check("dup.example", second_key)
+
+
+def test_fresh_known_hosts_creation_and_write_failure_propagates(tmp_path, monkeypatch):
+    docker_ssh = importlib.import_module("dallinger.command_line.docker_ssh")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    known_hosts = tmp_path / ".ssh" / "known_hosts"
+    key = docker_ssh.paramiko.ECDSAKey.generate()
+
+    # Fresh creation when ~/.ssh/known_hosts does not yet exist.
+    client = docker_ssh._new_ssh_client()
+    client._policy.missing_host_key(client, "fresh.example", key)
+    assert known_hosts.read_text() == (
+        f"fresh.example {key.get_name()} {key.get_base64()}\n"
+    )
+    assert client.get_host_keys().check("fresh.example", key)
+
+    # Append failure propagates instead of being swallowed.
+    other_key = docker_ssh.paramiko.ECDSAKey.generate()
+
+    orig_open = open
+
+    def fail_open(path, *args, **kwargs):
+        if os.fspath(path) == str(known_hosts):
+            raise PermissionError("read-only")
+        return orig_open(path, *args, **kwargs)
+
+    monkeypatch.setattr("builtins.open", fail_open)
+    with pytest.raises(PermissionError):
+        client._policy.missing_host_key(client, "fail.example", other_key)
+    assert client.get_host_keys().lookup("fail.example") is None
+
+
 def _client_refusing_sessions(docker_ssh, error, connection_dies):
     """A client whose open_session fails, optionally taking the connection down."""
     client = mock.Mock()
