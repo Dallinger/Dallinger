@@ -678,15 +678,27 @@ def test_destroy_of_an_app_without_a_record_leaves_the_build_cache(
     assert "App myapp removed." in capsys.readouterr().out
 
 
-def test_build_cache_is_pruned_in_one_server_command(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "context_case, expected_builder",
+    [
+        ('  "context show") printf "my-context\\n";;\n', "my-context"),
+        ('  "context show") exit 1;;\n', "default"),
+        ('  "context show") ;;\n', "default"),
+    ],
+    ids=["named-context", "context-show-fails", "context-show-empty"],
+)
+def test_build_cache_is_pruned_in_one_server_command(
+    tmp_path, monkeypatch, context_case, expected_builder
+):
     home = set_up_server(
         tmp_path,
         monkeypatch,
         docker_cases=(
-            '  *"id=^used$"*)\n'
+            context_case + '  *"id=^used$"*)\n'
             '    echo "in use" >&2; exit 1;;\n'
             '  "builder prune "*)\n'
-            '    [ "$BUILDX_BUILDER" = "default" ] || { echo "wrong builder" >&2; exit 1; };;\n'
+            f'    [ "$BUILDX_BUILDER" = "{expected_builder}" ] '
+            '|| { echo "wrong builder: $BUILDX_BUILDER" >&2; exit 1; };;\n'
         ),
     )
     executor = docker_ssh.Executor()
@@ -697,10 +709,12 @@ def test_build_cache_is_pruned_in_one_server_command(tmp_path, monkeypatch):
 
     assert failures == {"used": "in use"}
     run_with_status.assert_called_once()
-    assert "export BUILDX_BUILDER=default" in run_with_status.call_args.args[0]
     assert docker_calls(home).splitlines() == [
-        f"builder prune --force --filter id=^{cache_id}$"
-        for cache_id in ("new", "used", "old")
+        "context show",
+        *(
+            f"builder prune --force --filter id=^{cache_id}$"
+            for cache_id in ("new", "used", "old")
+        ),
     ]
 
 
@@ -718,11 +732,11 @@ def test_build_cache_prune_batches_large_record_lists(tmp_path, monkeypatch):
     assert run_with_status.call_count == 3
     for call in run_with_status.call_args_list:
         script = call.args[0]
-        assert script.startswith("export BUILDX_BUILDER=default\n")
+        assert 'export BUILDX_BUILDER="${builder:-default}"' in script
         assert script.count("docker builder prune") <= 2
-    assert docker_calls(home).splitlines() == [
-        f"builder prune --force --filter id=^{cache_id}$" for cache_id in cache_ids
-    ]
+    assert [
+        line for line in docker_calls(home).splitlines() if line != "context show"
+    ] == [f"builder prune --force --filter id=^{cache_id}$" for cache_id in cache_ids]
 
 
 def test_destroy_warns_when_build_cache_prune_command_exits_nonzero(
