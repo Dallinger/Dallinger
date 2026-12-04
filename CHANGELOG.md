@@ -79,7 +79,7 @@
 - When docker-ssh can't find the DNS name of a server that
   `dallinger ec2 provision` saved under both its DNS name and its AWS
   hostname, the error says that a name created in the last 15 minutes may
-  still be cached as missing, and names the AWS hostname to use with
+  still be cached as missing, and names the AWS hostname to try with
   `--server` until it resolves.
 - A worker whose jobs fill its pool stays registered with RQ for as long as
   those jobs may run. Before, its registration could lapse after the worker

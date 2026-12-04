@@ -2988,13 +2988,11 @@ def _ssh_failure_message(exc, ssh_address, user, docker_over_ssh=False):
         return None
     if isinstance(exc, socket.gaierror):
         reason = f"can't find a host called {host}"
-        other_name = _other_name_of_ec2_instance(ssh_address)
-        if other_name:
+        aws_host = _aws_hostname_of_ec2_instance(ssh_address)
+        if aws_host:
             return (
-                f"Couldn't connect to {address} over SSH: {reason}. If `dallinger "
-                f"ec2 provision` created this DNS name in the last 15 minutes, your "
-                "computer may still remember that it didn't exist. Until it "
-                f"resolves, use --server {other_name}, the same EC2 instance."
+                f"Couldn't connect to {address} over SSH: {reason}. "
+                f"{_ec2_dns_cache_hint(aws_host)}"
             )
     elif isinstance(exc, paramiko.ssh_exception.NoValidConnectionsError):
         reason = f"nothing accepted the connection on port {port}"
@@ -3010,11 +3008,33 @@ def _ssh_failure_message(exc, ssh_address, user, docker_over_ssh=False):
     )
 
 
-def _other_name_of_ec2_instance(ssh_address):
-    """Return another saved server name of the EC2 instance saved as ``ssh_address``.
+def _is_aws_ec2_hostname(address):
+    """Return whether ``address`` uses an AWS EC2 hostname (``*.amazonaws.com``)."""
+    try:
+        host = split_ssh_host_port(address)[0]
+    except click.UsageError:
+        host = str(address)
+    return host.rstrip(".").lower().endswith(".amazonaws.com")
 
-    ``ec2 provision`` saves an instance under its AWS hostname and its DNS host.
+
+def _ec2_dns_cache_hint(aws_host):
+    """Return the negative-cache hint for a freshly provisioned EC2 DNS name."""
+    return (
+        "If `dallinger ec2 provision` created this DNS name in the last "
+        "15 minutes, your computer may still remember that it didn't exist; "
+        f"until it resolves, try --server {aws_host}."
+    )
+
+
+def _aws_hostname_of_ec2_instance(ssh_address):
+    """Return the saved AWS hostname of the EC2 instance saved as ``ssh_address``.
+
+    ``ec2 provision`` saves an instance under both its AWS hostname and its
+    custom DNS host. Returns ``None`` when ``ssh_address`` is already an AWS
+    hostname or has no matching saved ``*.amazonaws.com`` server entry.
     """
+    if _is_aws_ec2_hostname(ssh_address):
+        return None
     try:
         hosts = get_configured_hosts()
     except Exception as exc:
@@ -3030,7 +3050,9 @@ def _other_name_of_ec2_instance(ssh_address):
         (
             host
             for host, info in hosts.items()
-            if host != ssh_address and info.get("ec2_instance_id") == instance_id
+            if host != ssh_address
+            and info.get("ec2_instance_id") == instance_id
+            and _is_aws_ec2_hostname(host)
         ),
         None,
     )
@@ -5597,6 +5619,7 @@ def _check_experiment_hostname_dns(
     else:
         current_text = "nothing (the name did not resolve)"
 
+    aws_host = None
     checker_url = f"https://dnschecker.org/#A/{experiment_hostname}"
     print(f"{RED}DNS resolution error:{END}")
     if allow_private_ip or ipaddr_server:
@@ -5615,7 +5638,11 @@ def _check_experiment_hostname_dns(
             f"so the experiment hostname ({experiment_hostname}) cannot be checked against it."
         )
         print(f"  The experiment hostname currently resolves to {current_text}.")
-        print("  Check that the host configured for --server is correct.")
+        aws_host = _aws_hostname_of_ec2_instance(ssh_host)
+        if aws_host:
+            print(f"  {_ec2_dns_cache_hint(aws_host)}")
+        else:
+            print("  Check that the host configured for --server is correct.")
     print(
         f"  Confirm the A record globally at {checker_url} "
         "(green ticks mean it is resolving correctly)."
@@ -5626,7 +5653,7 @@ def _check_experiment_hostname_dns(
             "still point at the old IP. Dallinger Route 53 records use a 5-minute TTL, "
             "so wait about 5 minutes and try again, or use a different --dns-host."
         )
-    elif not ipaddr_experiment:
+    elif not ipaddr_experiment and not aws_host:
         print(
             "  If you just provisioned the server, wait until DNS has propagated "
             "(up to about 5 minutes for Dallinger Route 53 records) and try again."

@@ -1281,8 +1281,17 @@ def test_an_unresolved_ec2_dns_name_suggests_the_instances_aws_hostname(
     message = docker_ssh._ssh_failure_message(error.value, "lab.example", "ubuntu")
 
     assert "can't find a host called lab.example." in message
-    assert f"use --server {aws}, the same EC2 instance." in message
+    assert f"try --server {aws}." in message
+
+    # An AWS hostname lookup failure must not trigger the custom-DNS cache hint.
+    aws_message = docker_ssh._ssh_failure_message(error.value, aws, "ubuntu")
+    assert f"can't find a host called {aws}." in aws_message
+    assert "--server" not in aws_message
+    assert "last 15 minutes" not in aws_message
+
+    # Without a matching *.amazonaws.com entry, fall back to the standard message.
     del hosts[aws]
+    hosts["other.example"] = {"host": "other.example", "ec2_instance_id": "i-1"}
     assert "--server" not in docker_ssh._ssh_failure_message(
         error.value, "lab.example", "ubuntu"
     )

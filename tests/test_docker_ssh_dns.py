@@ -110,6 +110,37 @@ def test_dns_check_reports_unresolved_server_name(capsys):
     assert "--dns-host is correct" not in output
 
 
+def test_dns_check_suggests_aws_hostname_for_unresolved_ec2_server(capsys, monkeypatch):
+    aws = "ec2-203-0-113-10.compute-1.amazonaws.com"
+    hosts = {
+        aws: {"host": aws, "ec2_instance_id": "i-1"},
+        "lab.example": {"host": "lab.example", "ec2_instance_id": "i-1"},
+    }
+    monkeypatch.setattr(docker_ssh_module, "get_configured_hosts", lambda: hosts)
+    with mock.patch.object(docker_ssh_module, "gethostbyname_ex", _ipv4_lookup({})):
+        with pytest.raises(click.Abort):
+            docker_ssh_module._check_experiment_hostname_dns(
+                "lab.example", "lab.example"
+            )
+
+    output = capsys.readouterr().out
+    assert "The server name (lab.example) did not resolve" in output
+    assert f"try --server {aws}." in output
+    assert "last 15 minutes" in output
+    assert "up to about 5 minutes" not in output
+
+    # An unresolved AWS hostname itself must not suggest the custom DNS name.
+    with mock.patch.object(docker_ssh_module, "gethostbyname_ex", _ipv4_lookup({})):
+        with pytest.raises(click.Abort):
+            docker_ssh_module._check_experiment_hostname_dns(aws, "lab.example")
+
+    aws_output = capsys.readouterr().out
+    assert f"The server name ({aws}) did not resolve" in aws_output
+    assert "try --server" not in aws_output
+    assert "last 15 minutes" not in aws_output
+    assert "host configured for --server" in aws_output
+
+
 def test_dns_check_treats_malformed_hostname_as_unresolved(capsys):
     # The idna codec raises UnicodeError (not OSError) for oversized labels.
     with mock.patch.object(
