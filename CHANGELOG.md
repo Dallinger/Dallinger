@@ -91,9 +91,10 @@
   exited without waiting for its running jobs, which were left unfinished.
   It now waits for them, as it already did when the pool had room.
 - Selenium bots (`BotBase.sign_up`) now trigger the consent button click via
-  JavaScript (`arguments[0].click()`) and wait for the start button to go
-  stale before reading `participant_id` from the URL, avoiding lost clicks
-  when the popup is still resizing or laying out.
+  JavaScript (`arguments[0].click()`) and wait for a non-empty
+  `participant_id` (or `participantId`) query parameter in the URL before
+  continuing, avoiding lost clicks when the popup is still resizing or laying
+  out and races with asynchronous navigation.
 - `dallinger develop debug` no longer pauses about once a second while its
   reloader checks files for changes, and no longer pauses for each PostgreSQL
   query. Either pause held back every real-time view the server relayed, so
