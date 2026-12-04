@@ -854,6 +854,23 @@ def test_worker_greenlets_per_process_sizes_gevent_and_redis_pools(
     assert pool_connections == max_connections
 
 
+@pytest.mark.parametrize(
+    "cpu, cpu_processes, queues",
+    [
+        (False, 0, ["high", "default", "low", "cpu_high", "cpu", "cpu_low"]),
+        (False, 2, ["high", "default", "low"]),
+        (True, 2, ["cpu_high", "cpu", "cpu_low"]),
+    ],
+)
+def test_cpu_jobs_go_to_cpu_workers_when_there_are_any(
+    stub_config, cpu, cpu_processes, queues
+):
+    from dallinger_scripts.worker import worker_queues
+
+    stub_config.set("cpu_processes_per_worker", cpu_processes)
+    assert worker_queues(stub_config, cpu=cpu) == queues
+
+
 def test_procfile_wrapper_repr_survives_processes_that_exit():
     from dallinger.heroku.tools import LocalProcfileWrapper
 
