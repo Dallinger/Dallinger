@@ -1109,6 +1109,107 @@ def test_revoked_host_key_is_rejected(tmp_path, monkeypatch):
         docker_ssh._new_ssh_client()
 
 
+@pytest.mark.parametrize(
+    ("host_arg", "known_hosts_entry", "exc_hostname"),
+    [
+        ("rev.example", "rev.example", "rev.example"),
+        ("rev.example:2222", "[rev.example]:2222", "rev.example"),
+    ],
+)
+def test_connect_ssh_client_rejects_revoked_host_key_on_mismatch(
+    tmp_path, monkeypatch, host_arg, known_hosts_entry, exc_hostname
+):
+    docker_ssh = importlib.import_module("dallinger.command_line.docker_ssh")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    known_hosts = tmp_path / ".ssh" / "known_hosts"
+    known_hosts.parent.mkdir()
+    trusted_key = docker_ssh.paramiko.ECDSAKey.generate()
+    revoked_key = docker_ssh.paramiko.ECDSAKey.generate()
+    initial = (
+        f"{known_hosts_entry} {trusted_key.get_name()} {trusted_key.get_base64()}\n"
+        f"@revoked {known_hosts_entry} {revoked_key.get_name()} {revoked_key.get_base64()}\n"
+    )
+    known_hosts.write_text(initial)
+
+    pem_path = tmp_path / "server.pem"
+    pem_path.write_text("dummy")
+    monkeypatch.setattr(docker_ssh, "get_server_pem_path", lambda: pem_path)
+    monkeypatch.setattr(docker_ssh, "_open_ssh_socket", lambda host, port: mock.Mock())
+
+    def raise_bad_host_key(self, **kwargs):
+        raise docker_ssh.paramiko.ssh_exception.BadHostKeyException(
+            exc_hostname, revoked_key, trusted_key
+        )
+
+    monkeypatch.setattr(docker_ssh.paramiko.SSHClient, "connect", raise_bad_host_key)
+    confirm = mock.Mock(side_effect=AssertionError("should not prompt"))
+    run_subprocess = mock.Mock(side_effect=AssertionError("should not run ssh-keygen"))
+    monkeypatch.setattr(docker_ssh.click, "confirm", confirm)
+    monkeypatch.setattr(docker_ssh.subprocess, "run", run_subprocess)
+
+    with pytest.raises(docker_ssh.paramiko.SSHException, match="revoked"):
+        docker_ssh._connect_ssh_client(host_arg, user="root")
+
+    confirm.assert_not_called()
+    run_subprocess.assert_not_called()
+    assert known_hosts.read_text() == initial
+
+
+def test_revoked_known_hosts_pattern_negation_and_hashed_matching(
+    tmp_path, monkeypatch
+):
+    docker_ssh = importlib.import_module("dallinger.command_line.docker_ssh")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    known_hosts = tmp_path / ".ssh" / "known_hosts"
+    known_hosts.parent.mkdir()
+    key = docker_ssh.paramiko.ECDSAKey.generate()
+    line_key = f"{key.get_name()} {key.get_base64()}"
+    hashed = docker_ssh.paramiko.HostKeys.hash_host("hashed.example")
+    hashed_port = docker_ssh.paramiko.HostKeys.hash_host("[hashed.example]:2222")
+
+    known_hosts.write_text(
+        f"keep.lab.example {line_key}\n"
+        f"bad.lab.example {line_key}\n"
+        f"hashed.example {line_key}\n"
+        f"@revoked *.revoked.example {line_key}\n"
+        f"@revoked host?.example {line_key}\n"
+        f"@revoked *.lab.example,!keep.lab.example {line_key}\n"
+        f"@revoked !exempt.org,*.org {line_key}\n"
+        f"@revoked !solo.example {line_key}\n"
+        f"@revoked {hashed} {line_key}\n"
+        f"@revoked {hashed_port} {line_key}\n"
+    )
+
+    host_keys = docker_ssh._new_ssh_client().get_host_keys()
+
+    # '*' wildcard matches subdomains and treats '.' literally.
+    assert host_keys.is_revoked("a.revoked.example", key)
+    assert host_keys.is_revoked("sub.a.revoked.example", key)
+    assert not host_keys.is_revoked("revoked.example", key)
+    assert not host_keys.is_revoked("aXrevoked.example", key)
+
+    # '?' wildcard matches exactly one character.
+    assert host_keys.is_revoked("host1.example", key)
+    assert not host_keys.is_revoked("host.example", key)
+    assert not host_keys.is_revoked("host12.example", key)
+
+    # Negated patterns exclude hosts regardless of order and never match alone.
+    assert host_keys.is_revoked("bad.lab.example", key)
+    assert not host_keys.is_revoked("keep.lab.example", key)
+    assert host_keys.lookup("bad.lab.example") is None
+    assert host_keys.check("keep.lab.example", key)
+    assert host_keys.is_revoked("other.org", key)
+    assert not host_keys.is_revoked("exempt.org", key)
+    assert not host_keys.is_revoked("other.example", key)
+
+    # Hashed @revoked entries match their plaintext host (and [host]:port), not raw hashes.
+    assert host_keys.is_revoked("hashed.example", key)
+    assert host_keys.lookup("hashed.example") is None
+    assert not host_keys.is_revoked(hashed, key)
+    assert host_keys.is_revoked("[hashed.example]:2222", key)
+    assert not host_keys.is_revoked("[hashed.example]:2223", key)
+
+
 def test_unreadable_known_hosts_fails_closed(tmp_path, monkeypatch):
     docker_ssh = importlib.import_module("dallinger.command_line.docker_ssh")
     monkeypatch.setenv("HOME", str(tmp_path))
