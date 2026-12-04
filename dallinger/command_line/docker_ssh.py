@@ -2736,10 +2736,18 @@ BUILD_CACHE_IDS_FILE = "build-cache-ids"
 # because an image or another app's build still used them. Each destroy tries
 # them again.
 BUILD_CACHE_LEFTOVERS = "build-cache-leftovers"
+# Maximum number of cache records pruned per SSH command, keeping each command
+# well under the remote shell's argument-length limit.
+BUILD_CACHE_PRUNE_BATCH_SIZE = 100
 
 
 def _build_cache_ids(docker_client):
-    """Return the ids of the daemon's build cache records, oldest first.
+    """Return the ids of the daemon's build cache records, oldest first."""
+    return list(_build_cache_sizes(docker_client))
+
+
+def _build_cache_sizes(docker_client):
+    """Return the sizes of the daemon's build cache records by id, oldest first.
 
     ``frontend`` and ``internal`` records, such as the ``docker/dockerfile``
     frontend that the default Dockerfile's ``# syntax=`` line pulls, are left
@@ -2758,11 +2766,11 @@ def _build_cache_ids(docker_client):
         response.get("BuildCache") or [],
         key=lambda r: datetime.fromisoformat(r["CreatedAt"]),
     )
-    return [
-        record["ID"]
+    return {
+        record["ID"]: record.get("Size") or 0
         for record in records
         if record.get("Type") not in ("frontend", "internal")
-    ]
+    }
 
 
 def _build_cache_ids_or_none(docker_client):
@@ -2816,6 +2824,55 @@ def _format_bytes(size):
     return f"{size / 1e9:.1f} GB" if size >= 1e9 else f"{size / 1e6:.0f} MB"
 
 
+def _prune_build_cache(executor, cache_ids, batch_size=None):
+    """Prune the build cache records ``cache_ids`` in order, in batched SSH commands.
+
+    Docker over SSH logs in again for every request, which takes seconds per
+    record. Batching caps each remote command's size so large caches don't hit
+    the shell's argument-length limit. Setting ``BUILDX_BUILDER`` to the remote
+    CLI's active Docker context (falling back to ``default``) targets that
+    context's built-in daemon builder (matching ``docker system dial-stdio``,
+    which ``_build_cache_sizes`` uses) while overriding any external Buildx
+    builder; classic Docker ignores it. A prune without ``--all`` skips records
+    that an existing image shares, which keeps the cache of other apps' images.
+    The daemon takes one ``id`` per prune and matches it as a regular
+    expression, hence the anchors. Returns the error of each prune that failed,
+    by id.
+    """
+    if not cache_ids:
+        return {}
+    if batch_size is None:
+        batch_size = BUILD_CACHE_PRUNE_BATCH_SIZE
+    failures = {}
+    for start in range(0, len(cache_ids), batch_size):
+        batch = cache_ids[start : start + batch_size]
+        script = "\n".join(
+            [
+                'builder="$(docker context show 2>/dev/null || true)"; '
+                'export BUILDX_BUILDER="${builder:-default}"',
+                *(
+                    f"out=$(docker builder prune --force "
+                    f"--filter {quote(f'id=^{re.escape(cache_id)}$')} 2>&1) || "
+                    f"printf '%s\\t%s\\n' {quote(cache_id)} "
+                    f"\"$(printf %s \"$out\" | tr '\\n' ' ')\""
+                    for cache_id in batch
+                ),
+            ]
+        )
+        status, stdout, stderr = executor.run_with_status(script)
+        for line in stdout.splitlines():
+            if "\t" in line:
+                cache_id, error = line.split("\t", 1)
+                failures[cache_id] = error
+        if status != 0:
+            detail = stderr.strip() or stdout.strip()
+            message = f"build cache prune command failed with exit status {status}"
+            if detail:
+                message = f"{message}: {detail}"
+            raise RuntimeError(message)
+    return failures
+
+
 def _prune_app_build_cache(executor, app, server):
     """Remove the unused build cache recorded for ``app`` and earlier destroys.
 
@@ -2833,30 +2890,21 @@ def _prune_app_build_cache(executor, app, server):
     removed, freed = set(), 0
     try:
         with _image_docker_client(server, local_build=False) as docker_client:
-            # A prune without ``all`` skips records that an existing image
-            # shares, which keeps the cache of other apps' images. A record
-            # can't go while a newer one built on it exists, so the newest go
-            # first. The daemon takes one ``id`` per call and matches it as a
-            # regular expression, hence the anchors.
-            for cache_id in reversed(_build_cache_ids(docker_client)):
-                if cache_id not in recorded:
-                    continue
-                try:
-                    result = docker_client.api.prune_builds(
-                        filters={"id": f"^{re.escape(cache_id)}$"}
-                    )
-                except Exception as exc:
-                    print(f"Warning: could not remove build cache {cache_id}: {exc}")
-                    continue
-                removed.update(result.get("CachesDeleted") or [])
-                freed += result.get("SpaceReclaimed") or 0
+            sizes = _build_cache_sizes(docker_client)
+            # A record can't go while a newer one built on it exists, so the
+            # newest go first.
+            pruning = [i for i in reversed(sizes) if i in recorded]
+            for cache_id, error in _prune_build_cache(executor, pruning).items():
+                print(f"Warning: could not remove build cache {cache_id}: {error}")
             remaining = [i for i in _build_cache_ids(docker_client) if i in recorded]
+            removed = set(pruning) - set(remaining)
+            freed = sum(sizes[i] for i in removed)
     except Exception as exc:
         print(
             f"Warning: could not remove the build cache of {app}: {exc}\n"
             "`docker builder du` on the server shows the build cache."
         )
-        remaining = sorted(recorded - removed)
+        remaining = sorted(recorded)
     if remaining:
         # App names start with a letter or digit, so no app takes this name.
         # ``mv`` would move the file into a directory of that name; ``mv -T``,

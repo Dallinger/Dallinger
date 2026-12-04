@@ -76,6 +76,11 @@
 
 ### Fixed
 
+- `dallinger docker-ssh destroy` removes an app's build cache in batched SSH
+  commands (up to 100 records per command). It previously made one Docker
+  request per cache record, and Docker over SSH logs in again for each
+  request, so destroying an app with a few dozen records sat silent for
+  minutes.
 - A worker whose jobs fill its pool stays registered with RQ for as long as
   those jobs may run. Before, its registration could lapse after the worker
   TTL plus 60 seconds, so a long job's worker disappeared from RQ's list of
