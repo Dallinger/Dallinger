@@ -4989,10 +4989,13 @@ def _hostname_matches_entry(host_keys, hostname, entry):
             if _openssh_pattern_matches(hostname, pattern[1:]):
                 return False
         elif pattern.startswith("|1|"):
-            if not hostname.startswith("|1|") and host_keys._hostname_matches(
-                hostname, paramiko.hostkeys.HostKeyEntry([pattern], entry.key)
-            ):
-                matched = True
+            if not hostname.startswith("|1|"):
+                hashed_entry = paramiko.hostkeys.HostKeyEntry([pattern], entry.key)
+                if host_keys._hostname_matches(hostname, hashed_entry) or (
+                    hostname.lower() != hostname
+                    and host_keys._hostname_matches(hostname.lower(), hashed_entry)
+                ):
+                    matched = True
         elif _openssh_pattern_matches(hostname, pattern):
             matched = True
     return matched

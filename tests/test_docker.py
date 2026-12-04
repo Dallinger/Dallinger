@@ -1222,6 +1222,35 @@ def test_revoked_known_hosts_pattern_negation_and_hashed_matching(
     assert not host_keys.is_revoked("[hashed.example]:2223", key)
 
 
+@pytest.mark.parametrize(
+    ("hashed_target", "mixed_case_hostname"),
+    [
+        ("rev.example", "REV.Example"),
+        ("[rev.example]:2222", "[REV.Example]:2222"),
+        ("REV.Example", "REV.Example"),
+    ],
+)
+def test_hashed_revoked_host_key_matches_mixed_case_hostname(
+    tmp_path, monkeypatch, hashed_target, mixed_case_hostname
+):
+    docker_ssh = importlib.import_module("dallinger.command_line.docker_ssh")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    known_hosts = tmp_path / ".ssh" / "known_hosts"
+    known_hosts.parent.mkdir()
+    revoked_key = docker_ssh.paramiko.ECDSAKey.generate()
+    line_key = f"{revoked_key.get_name()} {revoked_key.get_base64()}"
+    hashed = docker_ssh.paramiko.HostKeys.hash_host(hashed_target)
+    initial = f"@revoked {hashed} {line_key}\n"
+    known_hosts.write_text(initial)
+
+    client = docker_ssh._new_ssh_client()
+    assert client.get_host_keys().is_revoked(mixed_case_hostname, revoked_key)
+    with pytest.raises(docker_ssh.paramiko.SSHException, match="revoked"):
+        client._policy.missing_host_key(client, mixed_case_hostname, revoked_key)
+    assert client.get_host_keys().lookup(mixed_case_hostname) is None
+    assert known_hosts.read_text() == initial
+
+
 def test_unreadable_known_hosts_fails_closed(tmp_path, monkeypatch):
     docker_ssh = importlib.import_module("dallinger.command_line.docker_ssh")
     monkeypatch.setenv("HOME", str(tmp_path))
