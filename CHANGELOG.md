@@ -54,6 +54,9 @@
 
 ### Changed
 
+- The `docker_ssh_server` pytest fixture now runs a local ephemeral
+  `registry:2` container instead of pushing test images to `ttl.sh`, avoiding
+  `docker-ssh-smoke` test timeouts when `ttl.sh` is slow or unavailable.
 - Gunicorn's `when_ready` hook now runs `gc.collect()` and `gc.freeze()` after
   `gunicorn_when_ready` and before workers fork, keeping pre-fork imports in
   Python's permanent generation so worker garbage collection (especially Python
