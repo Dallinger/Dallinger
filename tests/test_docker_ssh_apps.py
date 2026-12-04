@@ -1418,6 +1418,8 @@ def _server_with_data(
         if cmd == "cat ~/dallinger/myapp/docker-compose.yml":
             return compose
         if cmd.startswith("ls -1 ~/dallinger/caddy.d"):
+            if isinstance(server_apps, BaseException):
+                raise server_apps
             return server_apps
         if cmd.startswith("test -f") and "cloudflare-tunnel-token" in cmd:
             return "Yes" if tunnel_token else ""
@@ -1720,6 +1722,40 @@ def test_destroy_remove_data_after_destroy_cleans_up_leftovers(monkeypatch):
         assert "Nothing left to delete for myapp on example.com." in result.output
         assert "Aborted" not in result.output and "not deployed" not in result.output
         assert not _deletes(commands)
+
+
+def test_destroy_of_an_unknown_app_suggests_the_closest_one(monkeypatch, caplog):
+    typo = dict(deployed=False, db="", volumes=(), folder=False)
+    for args, exit_code in ([], 1), (["--remove-data", "--yes"], 0):
+        _, result = _destroy_with_data(
+            monkeypatch, args, server_apps="myapp~\nmy-app\nother\n", **typo
+        )
+        assert result.exit_code == exit_code
+        assert "Did you mean my-app? Apps on the server: my-app, other." in (
+            result.output
+        )
+        assert "myapp~" not in result.output
+
+    _, result = _destroy_with_data(monkeypatch, [], server_apps="alpha\nbeta\n", **typo)
+    assert result.exit_code == 1
+    assert "Apps on the server: alpha, beta." in result.output
+    assert "Did you mean" not in result.output
+
+    _, result = _destroy_with_data(monkeypatch, [], server_apps="", **typo)
+    assert "No apps are deployed on the server." in result.output
+
+    caplog.clear()
+    _, result = _destroy_with_data(
+        monkeypatch,
+        ["--remove-data", "--yes"],
+        server_apps=docker_ssh_module.ExecuteException("connection lost"),
+        **typo,
+    )
+    assert result.exit_code == 0
+    assert "Nothing left to delete for myapp on example.com." in result.output
+    assert "Apps on the server" not in result.output
+    assert "None" not in result.output
+    assert "Could not list apps on the server: connection lost" in caplog.text
 
 
 def test_destroy_stops_if_compose_down_fails(monkeypatch):
