@@ -7,10 +7,11 @@
 - `dallinger constraints generate` and `dallinger constraints ensure` take a
   repeatable `--constraint` option (and `generate_constraints()` and
   `ensure_constraints_file_presence()` a `constraints` argument). Each file,
-  a path relative to the experiment directory or a URL, is compiled against
-  together with Dallinger's `dev-requirements.txt`. A framework built on
-  Dallinger, such as PsyNet, can use it to lock the packages that Dallinger
-  doesn't pin to the versions its own CI tested. A path that doesn't exist
+  a path relative to the experiment directory or a URL without credentials or
+  query parameters, is compiled against together with Dallinger's
+  `dev-requirements.txt`. A framework built on Dallinger, such as PsyNet, can
+  use it to lock the packages that Dallinger doesn't pin to the versions its
+  own CI tested. A missing path or a URL with credentials or query parameters
   stops the command with an error. Changing one of these files doesn't make
   `constraints.txt` stale; regenerate it with `dallinger constraints generate`.
 - CPU job queues and the `cpu_processes_per_worker` setting (default `0`)

@@ -37,6 +37,7 @@ import tomllib
 from hashlib import md5
 from pathlib import Path
 from typing import List, Optional
+from urllib.parse import urlsplit
 
 import click
 import requests
@@ -63,9 +64,11 @@ constraint_option = click.option(
     "constraints",
     multiple=True,
     help=(
-        "Additional constraints file (path or URL) to compile against, after "
-        "Dallinger's dev-requirements.txt. Relative paths are resolved from "
-        "the experiment directory. May be repeated."
+        "Additional constraints file (path or URL) to compile against when "
+        "generating or updating constraints.txt, after Dallinger's "
+        "dev-requirements.txt. Does not invalidate an already up-to-date "
+        "constraints.txt. Relative paths are resolved from the experiment "
+        "directory. May be repeated."
     ),
 )
 
@@ -88,6 +91,10 @@ class MissingPyprojectError(ConstraintsCliError, ValueError):
 
 class MissingConstraintsFileError(ConstraintsCliError, FileNotFoundError):
     """Raised when an additional constraints file path does not exist."""
+
+
+class InvalidConstraintsUrlError(ConstraintsCliError, ValueError):
+    """Raised when an additional constraints URL contains credentials or query parameters."""
 
 
 @click.group()
@@ -230,27 +237,30 @@ def generate_constraints(
     """
     extras = extras or []
     constraints = constraints or []
-    _assert_constraints_files_exist(constraints)
+    _validate_constraints(constraints)
     input_path = _find_input_path(extras=extras)
     output_path = Path("constraints.txt")
 
     ensure_python_version_file_presence()
 
-    dallinger_reference = _get_dallinger_reference(input_path, extras=extras)
+    dallinger_reference = _get_dallinger_reference(
+        input_path, extras=extras, constraints=constraints
+    )
     dallinger_dev_requirements_path = _get_dallinger_dev_requirements_path(
         dallinger_reference
     )
     _test_dallinger_dev_requirements_path(dallinger_dev_requirements_path)
 
+    all_constraints = [dallinger_dev_requirements_path, *constraints]
     print(
         f"Compiling constraints.txt file from {input_path} and "
-        + ", ".join([dallinger_dev_requirements_path, *constraints])
+        + ", ".join(all_constraints)
     )
 
     _compile_with_uv(
         input_path,
         output_path,
-        constraints=[dallinger_dev_requirements_path, *constraints],
+        constraints=all_constraints,
         extras=extras,
         upgrade_packages=["dallinger"],
         upgrade=upgrade,
@@ -307,15 +317,19 @@ def ensure_constraints_file_presence(
         Called with a message when no action is taken because the file was
         written manually or is up to date. Defaults to a debug-level log.
     constraints : list of str, optional
-        Additional constraints files passed to ``generate_constraints``.
-        Relative paths are resolved from *directory*.
+        Additional constraints files passed to ``generate_constraints`` when
+        generating or updating ``constraints.txt``. Validated even when
+        ``constraints.txt`` is already up to date, and do not invalidate an
+        existing up-to-date file. Relative paths are resolved from *directory*.
     """
     extras = extras or []
+    constraints = constraints or []
     report = report or logger.debug
     if os.environ.get("SKIP_DEPENDENCY_CHECK"):
         return
 
     with working_directory(directory):
+        _validate_constraints(constraints)
         input_path = _find_input_path(extras=extras)
 
         if constraints_path.exists():
@@ -335,9 +349,20 @@ def ensure_constraints_file_presence(
         generate_constraints(extras=extras, constraints=constraints)
 
 
-def _assert_constraints_files_exist(constraints: List[str]) -> None:
+def _validate_constraints(constraints: List[str]) -> None:
     for constraint in constraints:
         if re.match(r"^[a-z][a-z0-9+.-]*://", constraint, re.IGNORECASE):
+            parsed = urlsplit(constraint)
+            if (
+                parsed.username is not None
+                or parsed.password is not None
+                or parsed.query
+            ):
+                raise InvalidConstraintsUrlError(
+                    "Constraints URLs with credentials or query parameters are "
+                    "not allowed because uv writes constraint URLs into "
+                    "constraints.txt and logs."
+                )
             continue
         if not Path(constraint).is_file():
             raise MissingConstraintsFileError(
@@ -513,13 +538,17 @@ def _get_compile_python_version(requested_python_version: str) -> str:
 
 
 def _get_dallinger_reference(
-    input_path: Path, extras: Optional[List[str]] = None
+    input_path: Path,
+    extras: Optional[List[str]] = None,
+    constraints: Optional[List[str]] = None,
 ) -> str:
     explicit_reference = _get_explicit_dallinger_reference(input_path)
     if explicit_reference:
         return explicit_reference
     else:
-        return _get_implied_dallinger_reference(input_path, extras=extras)
+        return _get_implied_dallinger_reference(
+            input_path, extras=extras, constraints=constraints
+        )
 
 
 def _get_explicit_dallinger_reference(input_path: Path) -> Optional[str]:
@@ -561,11 +590,19 @@ def _get_explicit_dallinger_github_requirement(input_path: Path) -> Optional[str
 
 
 def _get_implied_dallinger_reference(
-    input_path: Path, extras: Optional[List[str]] = None
+    input_path: Path,
+    extras: Optional[List[str]] = None,
+    constraints: Optional[List[str]] = None,
 ) -> str:
     extras = extras or []
+    constraints = constraints or []
     with tempfile.NamedTemporaryFile(suffix=".txt") as tmpfile:
-        _compile_with_uv(input_path, tmpfile.name, constraints=None, extras=extras)
+        _compile_with_uv(
+            input_path,
+            tmpfile.name,
+            constraints=constraints or None,
+            extras=extras,
+        )
         retrieved = _get_explicit_dallinger_reference(Path(tmpfile.name))
         if retrieved is None:
             with open(tmpfile.name, "r", encoding="utf-8") as f:
