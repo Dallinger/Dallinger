@@ -13,6 +13,21 @@
   doesn't pin to the versions its own CI tested. A path that doesn't exist
   stops the command with an error. Changing one of these files doesn't make
   `constraints.txt` stale; regenerate it with `dallinger constraints generate`.
+- CPU job queues and the `cpu_processes_per_worker` setting (default `0`)
+  for jobs that compute for long, such as audio analyses. A worker runs up
+  to `worker_greenlets_per_process` jobs at once, and a job that computes
+  without waiting on the network or the database stalls all of them,
+  including jobs holding database locks that requests are waiting for.
+  Each worker process starts `cpu_processes_per_worker` CPU workers beside
+  it, which take jobs one at a time from `get_queue("cpu_high")`, then
+  `"cpu"`, then `"cpu_low"`, like the `high`, `default` and `low` queues.
+  A CPU worker runs each job in a process of its own, so it stops the job
+  at its `job_timeout` (RQ's default is 3 minutes) even while it computes.
+  While the setting is `0`, the ordinary workers run CPU jobs too, after
+  their other queues, and can't stop them at their timeout while they
+  compute. On shutdown, a CPU worker finishes its running job even if it
+  gets more than one signal, unless the platform kills it. Docker worker
+  containers now get 30 seconds to stop, as on Heroku.
 - A real-time game type can define `handle_ending(session_row)`, which
   Dallinger calls once per session when it writes the session's ending, after
   the session's effects, however the session ended, including at its
@@ -48,6 +63,17 @@
 
 ### Changed
 
+- Gunicorn's `when_ready` hook now runs `gc.collect()` and `gc.freeze()` after
+  `gunicorn_when_ready` and before workers fork, keeping pre-fork imports in
+  Python's permanent generation so worker garbage collection (especially Python
+  3.14's incremental GC) does not dirty copy-on-write heap pages across every
+  web worker.
+- `/branch-review` rates a missing test medium only when no test exercises
+  the changed behavior, or when a likely regression with real consequences
+  would pass the tests. A test that could be stronger is low. In the
+  `branch-review-loop` skill, a commit that only adds or changes tests no
+  longer restarts the count of clean reviews; one made after both clean
+  reviews gets a review of that commit only.
 - `dallinger.waitForRealtimeSession` and `dallinger.joinRealtimeSession` also
   find a session of the game type that has ended, for an hour after its
   ending is saved, so a page reloaded or opened after its game ended gets the
@@ -59,10 +85,27 @@
 
 ### Fixed
 
+- A worker whose jobs fill its pool stays registered with RQ for as long as
+  those jobs may run. Before, its registration could lapse after the worker
+  TTL plus 60 seconds, so a long job's worker disappeared from RQ's list of
+  workers.
 - A real-time game's `handle_effect` can use savepoints
   (`db.session.begin_nested()`). Before, closing one failed the session as
   if the handler had committed. A handler that leaves a savepoint open now
   fails the session, instead of its changes being lost or partly saved.
+- The development server starts its worker and clock with auto-reload off
+  (`FLASK_RUN_RELOAD=false` or `flask run --no-reload`). Before, it served
+  pages but never ran jobs, so, for example, the experiment never launched.
+- On a warm shutdown (one SIGTERM), a worker whose greenlet pool was full
+  exited without waiting for its running jobs, which were left unfinished.
+  It now waits for them, as it already did when the pool had room.
+- `dallinger develop debug` no longer pauses about once a second while its
+  reloader checks files for changes, and no longer pauses for each PostgreSQL
+  query. Either pause held back every real-time view the server relayed, so
+  a game that ticks reached its pages late and in bursts, and other players'
+  movement stalled or jumped. The reloader now scans in a thread of gevent's
+  thread pool, and the server makes `psycopg2` cooperative with gevent, as
+  gunicorn's workers already do.
 
 ## [v13.1.0](https://github.com/dallinger/dallinger/tree/v13.1.0) (2026-11-13)
 
