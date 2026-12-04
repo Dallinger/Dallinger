@@ -98,6 +98,12 @@ class BotBase:
 
         return ""
 
+    @classmethod
+    def _participant_id_from_url(cls, url):
+        """Extract ``participant_id`` (or ``participantId``) from a URL's query string."""
+        query = parse.parse_qs(parse.urlparse(url or "").query)
+        return cls.get_from_query(query, ["participant_id", "participantId"])
+
     def log(self, msg):
         logger.info("{}: {}".format(self.participant_id, msg))
 
@@ -162,7 +168,9 @@ class BotBase:
             consent = WebDriverWait(self.driver, 10).until(
                 EC.element_to_be_clickable((By.ID, "consent"))
             )
-            consent.click()
+            # Trigger the click directly via JS so layout shifts or window
+            # resizing can't cause a synthetic mouse click to miss.
+            self.driver.execute_script("arguments[0].click();", consent)
             logger.info("Clicked consent button.")
             participate = WebDriverWait(self.driver, 10).until(
                 EC.element_to_be_clickable((By.CLASS_NAME, "btn-success"))
@@ -172,16 +180,9 @@ class BotBase:
 
             # Extract participant_id from URL after clicking start
             if not self.participant_id:
-                # Browser has already navigated to a new page that includes participant_id in the URL
-                url = self.driver.current_url
-                query_params = parse.parse_qs(parse.urlparse(url).query)
-                self.participant_id = self.get_from_query(
-                    query_params, ["participant_id", "participantId"]
+                self.participant_id = WebDriverWait(self.driver, 10).until(
+                    lambda d: self._participant_id_from_url(d.current_url)
                 )
-                if not self.participant_id:
-                    raise ValueError(
-                        f"Failed to extract participant_id from URL after sign-up: {url}"
-                    )
 
             return True
         except TimeoutException:

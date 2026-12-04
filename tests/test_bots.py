@@ -13,6 +13,74 @@ class TestBots:
         bot = BotBase("http://dallinger.io?participant_id=1")
         assert bot
 
+    @pytest.mark.parametrize("param_name", ["participant_id", "participantId"])
+    def test_sign_up_uses_js_consent_click_and_waits_for_url_participant_id(
+        self, active_config, param_name
+    ):
+        from selenium.webdriver.common.by import By
+
+        from dallinger.bots import BotBase
+
+        bot = BotBase("http://dallinger.io/ad?assignment_id=a1&worker_id=w1&hit_id=h1")
+        assert bot.participant_id == ""
+
+        def make_element(on_click=None):
+            el = mock.Mock()
+            el.is_displayed.return_value = True
+            el.is_enabled.return_value = True
+            if on_click is not None:
+                el.click.side_effect = on_click
+            return el
+
+        window_handles = ["ad"]
+        begin = make_element(on_click=lambda: window_handles.append("popup"))
+        consent = make_element()
+        # Start button remains attached (is_enabled() stays True, never goes stale)
+        # while the URL updates asynchronously after clicking it.
+        participate = make_element()
+
+        elements = {
+            (By.CSS_SELECTOR, "button.btn-primary, button.btn-success"): begin,
+            (By.ID, "consent"): consent,
+            (By.CLASS_NAME, "btn-success"): participate,
+        }
+
+        urls = iter(
+            [
+                "http://dallinger.io/instructions",
+                f"http://dallinger.io/exp?{param_name}=",
+                f"http://dallinger.io/exp?{param_name}=42",
+            ]
+        )
+        url_reads = 0
+
+        class FakeDriver:
+            def __init__(self):
+                self.window_handles = window_handles
+                self.switch_to = mock.Mock()
+                self.get = mock.Mock()
+                self.set_window_size = mock.Mock()
+                self.execute_script = mock.Mock()
+
+            def find_element(self, by, value):
+                return elements[(by, value)]
+
+            @property
+            def current_url(self):
+                nonlocal url_reads
+                url_reads += 1
+                return next(urls)
+
+        driver = FakeDriver()
+        bot.driver = driver
+
+        assert bot.sign_up() is True
+        driver.execute_script.assert_called_once_with("arguments[0].click();", consent)
+        consent.click.assert_not_called()
+        participate.click.assert_called_once_with()
+        assert bot.participant_id == "42"
+        assert url_reads == 3
+
     @pytest.mark.slow
     def test_bot_driver_default_is_chrome(self, active_config):
         from dallinger.bots import BotBase
