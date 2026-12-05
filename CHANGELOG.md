@@ -14,9 +14,10 @@
   `"cpu"`, then `"cpu_low"`, like the `high`, `default` and `low` queues.
   A CPU worker runs each job in a process of its own, so it stops the job
   at its `job_timeout` (RQ's default is 3 minutes) even while it computes.
-  While the setting is `0`, the ordinary workers run CPU jobs too, after
-  their other queues, and can't stop them at their timeout while they
-  compute. On shutdown, a CPU worker finishes its running job even if it
+  The job's process waits for the threads the job started, such as one that
+  saves a file in the background, before it exits. While the setting is
+  `0`, the ordinary workers run CPU jobs too, after their other queues, and
+  can't stop them at their timeout while they compute. On shutdown, a CPU worker finishes its running job even if it
   gets more than one signal, unless the platform kills it. Docker worker
   containers now get 30 seconds to stop, as on Heroku.
 - A real-time game type can define `handle_ending(session_row)`, which
