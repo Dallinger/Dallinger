@@ -81,6 +81,16 @@
 
 ### Fixed
 
+- docker-ssh commands no longer rewrite `~/.ssh/known_hosts` on routine
+  connections or first-use appends. They used Paramiko to save the whole file
+  after each connection, which dropped comments and lines Paramiko can't read
+  (such as security-key host keys) and could lose a key that a concurrent
+  command, e.g. a second `psynet debug ssh`, had just added. They now append
+  only the new server's key (confirmed host-key changes still update the file
+  via `ssh-keygen -R`). `@cert-authority` lines in `known_hosts`, which
+  previously made every docker-ssh command fail before connecting, are skipped
+  while preserved on disk, and `@revoked` entries are enforced so revoked host
+  keys are rejected.
 - A worker whose jobs fill its pool stays registered with RQ for as long as
   those jobs may run. Before, its registration could lapse after the worker
   TTL plus 60 seconds, so a long job's worker disappeared from RQ's list of
