@@ -559,7 +559,7 @@ tabulate==0.10.0
     #   tablib
 tenacity==9.2.1
     # via dallinger
-termcolor==3.3.0
+termcolor==3.4.0
     # via yaspin
 terminado==0.18.1
     # via
