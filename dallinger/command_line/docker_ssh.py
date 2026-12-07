@@ -4969,80 +4969,32 @@ def _open_ssh_socket(host, port):
 KNOWN_HOSTS_PATH = "~/.ssh/known_hosts"
 
 
-def _openssh_pattern_matches(hostname, pattern):
-    """Match ``hostname`` against an OpenSSH known_hosts pattern (``*``/``?``)."""
-    hostname = hostname.lower()
-    pattern = pattern.lower()
-    if pattern == hostname:
-        return True
-    if "*" not in pattern and "?" not in pattern:
-        return False
-    regex = "^" + re.escape(pattern).replace(r"\*", ".*").replace(r"\?", ".") + "$"
-    return re.match(regex, hostname) is not None
-
-
-def _hostname_matches_entry(host_keys, hostname, entry):
-    """Match ``hostname`` against a ``HostKeyEntry`` (exact, hashed, or wildcard)."""
-    matched = False
-    for pattern in entry.hostnames:
-        if pattern.startswith("!"):
-            if _openssh_pattern_matches(hostname, pattern[1:]):
-                return False
-        elif pattern.startswith("|1|"):
-            if not hostname.startswith("|1|"):
-                hashed_entry = paramiko.hostkeys.HostKeyEntry([pattern], entry.key)
-                if host_keys._hostname_matches(hostname, hashed_entry) or (
-                    hostname.lower() != hostname
-                    and host_keys._hostname_matches(hostname.lower(), hashed_entry)
-                ):
-                    matched = True
-        elif _openssh_pattern_matches(hostname, pattern):
-            matched = True
-    return matched
-
-
 class _KnownHostKeys(paramiko.HostKeys):
-    """``HostKeys`` that excludes keys revoked by ``@revoked`` entries."""
+    """``HostKeys`` that rejects keys listed in ``@revoked`` entries."""
 
-    def __init__(self, revoked_entries=()):
+    def __init__(self, revoked_keys=()):
         super().__init__()
-        self._revoked_entries = list(revoked_entries)
-        self._revoked_pins = []
+        self._revoked_keys = set(revoked_keys)
 
-    def is_revoked(self, hostname, key):
-        """Return whether ``key`` is revoked for ``hostname``."""
-        key_name = key.get_name()
-        key_bytes = key.asbytes()
-        for entry in self._revoked_entries:
-            if (
-                entry.key.get_name() == key_name
-                and entry.key.asbytes() == key_bytes
-                and _hostname_matches_entry(self, hostname, entry)
-            ):
-                return True
-        return False
+    def is_revoked(self, key):
+        """Return whether ``key`` appears in any ``@revoked`` entry."""
+        return (key.get_name(), key.asbytes()) in self._revoked_keys
 
     def revoked_pin_for(self, hostname):
         """Return a revoked pinned key for ``hostname`` if one existed."""
-        for entry in self._revoked_pins:
-            if _hostname_matches_entry(self, hostname, entry):
-                return entry.key
-        for entry in self._entries:
-            if _hostname_matches_entry(self, hostname, entry) and self.is_revoked(
-                hostname, entry.key
-            ):
+        subdict = super().lookup(hostname)
+        if subdict is None:
+            return None
+        for entry in subdict._entries:
+            if self.is_revoked(entry.key):
                 return entry.key
         return None
 
     def lookup(self, hostname):
         subdict = super().lookup(hostname)
-        if subdict is None or not self._revoked_entries:
+        if subdict is None or not self._revoked_keys:
             return subdict
-        allowed = [
-            entry
-            for entry in subdict._entries
-            if not self.is_revoked(hostname, entry.key)
-        ]
+        allowed = [e for e in subdict._entries if not self.is_revoked(e.key)]
         if not allowed:
             return None
         subdict._entries = allowed
@@ -5063,7 +5015,7 @@ class _AppendToKnownHostsPolicy(paramiko.MissingHostKeyPolicy):
 
     def missing_host_key(self, client, hostname, key):
         if self._host_keys is not None:
-            if self._host_keys.is_revoked(hostname, key):
+            if self._host_keys.is_revoked(key):
                 raise paramiko.SSHException(
                     f"Host key for {hostname} is revoked in {KNOWN_HOSTS_PATH}"
                 )
@@ -5091,7 +5043,7 @@ def _load_known_hosts(path=None):
 
     A missing file yields an empty trust store; permission or I/O errors,
     corrupt host key entries, and unparseable ``@revoked`` lines fail closed
-    by raising.
+    by raising. Any key listed in ``@revoked`` is rejected regardless of host.
     """
     known_hosts_path = Path(path or KNOWN_HOSTS_PATH).expanduser()
     try:
@@ -5099,16 +5051,16 @@ def _load_known_hosts(path=None):
     except FileNotFoundError:
         lines = []
 
-    revoked_entries = []
+    revoked_keys = set()
     normal_entries = []
     for lineno, raw_line in enumerate(lines, 1):
         line = raw_line.strip()
         if not line or line.startswith("#"):
             continue
         if line.startswith("@"):
-            parts = line.split(None, 1)
+            parts = line.split(None, 4)
             if parts[0] == "@revoked":
-                rest = " ".join(parts[1].split(None, 2)) if len(parts) == 2 else ""
+                rest = " ".join(parts[1:4]) if len(parts) >= 4 else ""
                 try:
                     entry = (
                         paramiko.hostkeys.HostKeyEntry.from_line(rest, lineno)
@@ -5126,26 +5078,23 @@ def _load_known_hosts(path=None):
                     raise paramiko.SSHException(
                         f"Could not parse @revoked entry at {known_hosts_path}:{lineno}"
                     )
-                revoked_entries.append(entry)
+                revoked_keys.add((entry.key.get_name(), entry.key.asbytes()))
             # Skip @cert-authority (and other markers) while preserving them.
             continue
         entry = paramiko.hostkeys.HostKeyEntry.from_line(line, lineno)
         if entry is not None:
             normal_entries.append(entry)
 
-    host_keys = _KnownHostKeys(revoked_entries=revoked_entries)
+    host_keys = _KnownHostKeys(revoked_keys=revoked_keys)
     seen = set()
     for entry in normal_entries:
         key_type = entry.key.get_name()
+        is_revoked = host_keys.is_revoked(entry.key)
         for hostname in entry.hostnames:
-            if host_keys.is_revoked(hostname, entry.key):
-                host_keys._revoked_pins.append(
-                    paramiko.hostkeys.HostKeyEntry([hostname], entry.key)
-                )
-                continue
-            if (hostname, key_type) in seen:
-                continue
-            seen.add((hostname, key_type))
+            if not is_revoked:
+                if (hostname, key_type) in seen:
+                    continue
+                seen.add((hostname, key_type))
             host_keys._entries.append(
                 paramiko.hostkeys.HostKeyEntry([hostname], entry.key)
             )
@@ -5212,9 +5161,7 @@ def _connect_ssh_client(host, user=None) -> paramiko.SSHClient:
             spinner.ok("Connected.")
         except paramiko.ssh_exception.BadHostKeyException as exc:
             host_target = known_hosts_target(ssh_host, ssh_port)
-            if getattr(client.get_host_keys(), "is_revoked", lambda *_: False)(
-                host_target, exc.key
-            ):
+            if getattr(client.get_host_keys(), "is_revoked", lambda *_: False)(exc.key):
                 spinner.fail("✖ Connection failed")
                 raise paramiko.SSHException(
                     f"Host key for {host_target} is revoked in {KNOWN_HOSTS_PATH}"
