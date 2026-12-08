@@ -265,7 +265,7 @@ jupyterlab==4.6.6
     #   notebook
 jupyterlab-pygments==0.3.0
     # via nbconvert
-jupyterlab-server==2.28.1
+jupyterlab-server==2.29.0
     # via
     #   jupyterlab
     #   notebook
