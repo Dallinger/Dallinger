@@ -57,6 +57,11 @@
 - The `docker_ssh_server` pytest fixture now runs a local ephemeral
   `registry:2` container instead of pushing test images to `ttl.sh`, avoiding
   `docker-ssh-smoke` test timeouts when `ttl.sh` is slow or unavailable.
+- The pull request template (`.github/PULL_REQUEST_TEMPLATE.md`) and the
+  `branch-review` and `release` skills now include a **Risks & benefits**
+  section with **Benefits**, **Risks / trade-offs**, and a one-line **Verdict**
+  so reviewers can weigh each PR at a glance. **Known limitations** now covers
+  only the gaps a PR leaves, with links to follow-up issues.
 - Gunicorn's `when_ready` hook now runs `gc.collect()` and `gc.freeze()` after
   `gunicorn_when_ready` and before workers fork, keeping pre-fork imports in
   Python's permanent generation so worker garbage collection (especially Python
