@@ -194,7 +194,7 @@ itsdangerous==2.2.0
     # via
     #   flask
     #   flask-wtf
-jedi==0.20.1
+jedi==0.20.2
     # via ipython
 jinja2==3.1.6
     # via
