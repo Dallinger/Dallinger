@@ -358,7 +358,7 @@ paramiko==5.1.0
     # via dallinger
 parsimonious==0.10.0
     # via sphinx-js
-parso==0.8.7
+parso==0.8.8
     # via jedi
 pexpect==4.9.0
     # via
