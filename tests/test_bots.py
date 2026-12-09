@@ -81,6 +81,31 @@ class TestBots:
         assert bot.participant_id == "42"
         assert url_reads == 3
 
+    def test_sign_up_logs_url_on_timeout(self, active_config, caplog):
+        from selenium.common.exceptions import TimeoutException, WebDriverException
+
+        from dallinger.bots import BotBase
+
+        bot = BotBase("http://dallinger.io/ad?assignment_id=a1&worker_id=w1&hit_id=h1")
+        driver = mock.Mock()
+        driver.get.side_effect = TimeoutException("timed out")
+        driver.current_url = "http://dallinger.io/stuck-page"
+        bot.driver = driver
+
+        with caplog.at_level("ERROR", logger="dallinger.bots"):
+            assert bot.sign_up() is False
+
+        assert "http://dallinger.io/stuck-page" in caplog.text
+
+        caplog.clear()
+        type(driver).current_url = mock.PropertyMock(
+            side_effect=WebDriverException("window closed")
+        )
+        with caplog.at_level("ERROR", logger="dallinger.bots"):
+            assert bot.sign_up() is False
+
+        assert "<unavailable>" in caplog.text
+
     @pytest.mark.slow
     def test_bot_driver_default_is_chrome(self, active_config):
         from dallinger.bots import BotBase

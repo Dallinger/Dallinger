@@ -11,7 +11,7 @@ import gevent
 import requests
 from requests.exceptions import RequestException
 from selenium import webdriver
-from selenium.common.exceptions import TimeoutException
+from selenium.common.exceptions import TimeoutException, WebDriverException
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
@@ -186,7 +186,11 @@ class BotBase:
 
             return True
         except TimeoutException:
-            logger.error("Error during experiment sign up.")
+            try:
+                url = self.driver.current_url
+            except WebDriverException:
+                url = "<unavailable>"
+            logger.error("Error during experiment sign up (url=%s).", url)
             return False
 
     def participate(self):
