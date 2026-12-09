@@ -561,7 +561,7 @@ tenacity==9.2.1
     # via dallinger
 termcolor==3.3.0
     # via yaspin
-terminado==0.18.1
+terminado==0.19.0
     # via
     #   jupyter-server
     #   jupyter-server-terminals
