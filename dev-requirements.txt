@@ -160,7 +160,7 @@ httpx==0.28.1
     # via jupyterlab
 identify==2.6.20
     # via pre-commit
-idna==3.20
+idna==3.22
     # via
     #   anyio
     #   httpx
