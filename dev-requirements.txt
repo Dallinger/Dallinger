@@ -100,7 +100,7 @@ defusedxml==0.7.1
     # via
     #   nbconvert
     #   odfpy
-distlib==0.4.4
+distlib==0.4.5
     # via virtualenv
 docker==7.2.0
     # via dallinger
