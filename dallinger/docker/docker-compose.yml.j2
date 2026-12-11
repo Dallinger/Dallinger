@@ -10,23 +10,27 @@ services:
       - dallinger_{{ experiment_name }}_pg{{ postgres_major }}_data:{{ postgres_data_path }}
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER}"]
-      interval: 2s
+      interval: 30s
       timeout: 5s
-      retries: 15
+      retries: 3
       start_period: 300s
+      start_interval: 2s
     stop_grace_period: 60s
     ports:
       # bots might need to communicate with postgresql
       - "5432:5432"
   redis:
     image: redis
-    command: redis-server --appendonly yes
+    command: ["redis-server", "--appendonly", "yes", "--save", ""]
     volumes:
       - redis_data:/data
     healthcheck:
-        test: "[ $$(redis-cli ping) = 'PONG' ]"
-        interval: 2s
-        timeout: 1s
+      test: "[ $$(redis-cli ping) = 'PONG' ]"
+      interval: 30s
+      timeout: 1s
+      retries: 3
+      start_period: 30s
+      start_interval: 2s
     ports:
       # bots might need to communicate with redis
       - "6379:6379"

@@ -388,6 +388,72 @@ def test_postgres_services_run_postgres_18_without_jit(tmp_path, stub_config):
         assert "start_period" in postgres["healthcheck"]
 
 
+def test_compose_healthchecks_use_fast_start_interval_and_slow_steady_interval(
+    tmp_path, stub_config
+):
+    from dallinger.command_line.docker_ssh import DOCKER_COMPOSE_SERVER_TPL
+    from dallinger.docker.tools import DockerComposeWrapper
+
+    wrapper = DockerComposeWrapper(stub_config, None, str(tmp_path), str(tmp_path))
+    with mock.patch(
+        "dallinger.docker.tools.get_experiment_image_tag", return_value="tag"
+    ):
+        wrapper.copy_docker_compose_files()
+    composes = [
+        get_yaml({}, ingress="cloudflare"),
+        yaml.safe_load(DOCKER_COMPOSE_SERVER_TPL.render()),
+        yaml.safe_load((tmp_path / "docker-compose.yml").read_text()),
+    ]
+    checked = 0
+    for compose in composes:
+        for service in compose["services"].values():
+            hc = service.get("healthcheck")
+            if hc is None:
+                continue
+            checked += 1
+            assert hc["interval"] == "30s"
+            assert hc["start_interval"] == "2s"
+            assert hc["retries"] == 3
+            # start_period must be non-zero or Docker ignores start_interval.
+            assert hc["start_period"] in ("30s", "300s")
+    # Update this count if a new healthchecked service is added to the templates.
+    assert checked == 6
+
+
+def test_redis_services_disable_rdb_snapshots_with_aof(tmp_path, stub_config):
+    from click.testing import CliRunner
+
+    docker_cli = importlib.import_module("dallinger.command_line.docker")
+    from dallinger.docker.tools import DockerComposeWrapper
+
+    wrapper = DockerComposeWrapper(stub_config, None, str(tmp_path), str(tmp_path))
+    with mock.patch(
+        "dallinger.docker.tools.get_experiment_image_tag", return_value="tag"
+    ):
+        wrapper.copy_docker_compose_files()
+    composes = [
+        get_yaml({}, ingress="cloudflare"),
+        yaml.safe_load((tmp_path / "docker-compose.yml").read_text()),
+    ]
+    for compose in composes:
+        assert compose["services"]["redis"]["command"] == [
+            "redis-server",
+            "--appendonly",
+            "yes",
+            "--save",
+            "",
+        ]
+
+    with (
+        mock.patch.object(docker_cli.os, "system") as os_system,
+        mock.patch.object(docker_cli, "replace_outdated_postgres_container"),
+    ):
+        result = CliRunner().invoke(docker_cli.start_services)
+    assert result.exit_code == 0
+    redis_cmd = os_system.call_args_list[0].args[0]
+    assert "redis-server --appendonly yes --save ''" in redis_cmd
+
+
 def test_caddy_services_use_the_pinned_image():
     from dallinger.command_line.docker_ssh import CADDY_IMAGE, DOCKER_COMPOSE_SERVER_TPL
 
@@ -1752,6 +1818,7 @@ def test_docker_ssh_server_teardown_runs_local_cleanup_after_ssh_timeout():
     from dallinger.pytest_docker_ssh import _teardown_docker_ssh_server
 
     container_name = "dallinger-ssh-target-pytest-test"
+    registry_container_name = "dallinger-ssh-registry-pytest-test"
     docker_data_volume = f"{container_name}-docker-data"
     tmp_root = Path("/tmp/fake-teardown-test")
 
@@ -1773,10 +1840,15 @@ def test_docker_ssh_server_teardown_runs_local_cleanup_after_ssh_timeout():
         mock.patch("shutil.rmtree"),
     ):
         _teardown_docker_ssh_server(
-            server, container_name, docker_data_volume, tmp_root
+            server,
+            container_name,
+            docker_data_volume,
+            tmp_root,
+            registry_container_name=registry_container_name,
         )
 
     assert ["docker", "rm", "-f", container_name] in run_command_calls
+    assert ["docker", "rm", "-fv", registry_container_name] in run_command_calls
     assert ["docker", "volume", "rm", "-f", docker_data_volume] in run_command_calls
     server.remove_server.assert_called_once()
 

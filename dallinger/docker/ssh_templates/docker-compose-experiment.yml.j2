@@ -14,10 +14,11 @@ services:
       - postgres_data:{{ postgres_data_path }}
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U {{ experiment_id }}"]
-      interval: 2s
+      interval: 30s
       timeout: 5s
-      retries: 15
+      retries: 3
       start_period: 300s
+      start_interval: 2s
     stop_grace_period: 60s
     networks:
       app:
@@ -28,13 +29,16 @@ services:
   redis:
     restart: unless-stopped
     image: redis
-    command: redis-server --appendonly yes
+    command: ["redis-server", "--appendonly", "yes", "--save", ""]
     volumes:
       - redis_data:/data
     healthcheck:
-        test: "[ $$(redis-cli ping) = 'PONG' ]"
-        interval: 2s
-        timeout: 1s
+      test: "[ $$(redis-cli ping) = 'PONG' ]"
+      interval: 30s
+      timeout: 1s
+      retries: 3
+      start_period: 30s
+      start_interval: 2s
     networks:
       app:
         aliases:
@@ -119,9 +123,11 @@ services:
     healthcheck:
       # A port check: pg_isready would log a login attempt every interval.
       test: ["CMD-SHELL", "nc -z 127.0.0.1 5432"]
-      interval: 2s
+      interval: 30s
       timeout: 5s
-      retries: 15
+      retries: 3
+      start_period: 30s
+      start_interval: 2s
     networks:
       app:
         aliases:
