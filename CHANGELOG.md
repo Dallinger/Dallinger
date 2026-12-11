@@ -12,6 +12,10 @@
 
 ### Added
 
+- `dallinger debug --keep-running` (and `dallinger docker debug --keep-running`)
+  keeps the local server running after the experiment completes, instead of
+  shutting it down, so you can keep trying the experiment until you press
+  Ctrl+C. `DebugDeployment` takes the same option as `keep_running`.
 - CPU job queues and the `cpu_processes_per_worker` setting (default `0`)
   for jobs that compute for long, such as audio analyses. A worker runs up
   to `worker_greenlets_per_process` jobs at once, and a job that computes
