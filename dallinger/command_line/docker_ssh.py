@@ -4967,6 +4967,150 @@ def _open_ssh_socket(host, port):
         ) from exc
 
 
+KNOWN_HOSTS_PATH = "~/.ssh/known_hosts"
+
+
+class _KnownHostKeys(paramiko.HostKeys):
+    """``HostKeys`` that rejects keys listed in ``@revoked`` entries."""
+
+    def __init__(self, revoked_keys=()):
+        super().__init__()
+        self._revoked_keys = set(revoked_keys)
+
+    def is_revoked(self, key):
+        """Return whether ``key`` appears in any ``@revoked`` entry."""
+        return (key.get_name(), key.asbytes()) in self._revoked_keys
+
+    def revoked_pin_for(self, hostname):
+        """Return a revoked pinned key for ``hostname`` if one existed."""
+        subdict = super().lookup(hostname)
+        if subdict is None:
+            return None
+        for entry in subdict._entries:
+            if self.is_revoked(entry.key):
+                return entry.key
+        return None
+
+    def lookup(self, hostname):
+        subdict = super().lookup(hostname)
+        if subdict is None or not self._revoked_keys:
+            return subdict
+        allowed = [e for e in subdict._entries if not self.is_revoked(e.key)]
+        if not allowed:
+            return None
+        subdict._entries = allowed
+        return subdict
+
+
+class _AppendToKnownHostsPolicy(paramiko.MissingHostKeyPolicy):
+    """Trust a server's new host key and append it to ``~/.ssh/known_hosts``.
+
+    Paramiko's ``AutoAddPolicy`` and ``save_host_keys`` rewrite the whole file
+    from the entries Paramiko could parse. That drops comments,
+    ``@cert-authority`` lines and key types Paramiko doesn't support, and
+    loses keys another command added meanwhile.
+    """
+
+    def __init__(self, host_keys=None):
+        self._host_keys = host_keys
+
+    def missing_host_key(self, client, hostname, key):
+        if self._host_keys is not None:
+            if self._host_keys.is_revoked(key):
+                raise paramiko.SSHException(
+                    f"Host key for {hostname} is revoked in {KNOWN_HOSTS_PATH}"
+                )
+            revoked_pin = self._host_keys.revoked_pin_for(hostname)
+            if revoked_pin is not None:
+                raise paramiko.ssh_exception.BadHostKeyException(
+                    hostname, key, revoked_pin
+                )
+        path = os.path.expanduser(KNOWN_HOSTS_PATH)
+        line = f"{hostname} {key.get_name()} {key.get_base64()}\n".encode()
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        with open(path, "ab+") as f:
+            f.seek(0, os.SEEK_END)
+            if f.tell():
+                f.seek(-1, os.SEEK_END)
+                if f.read(1) != b"\n":
+                    line = b"\n" + line
+            # One append, so that concurrent commands can't interleave.
+            f.write(line)
+        client.get_host_keys().add(hostname, key.get_name(), key)
+
+
+def _load_known_hosts(path=None):
+    """Load known and revoked host keys from ``known_hosts``.
+
+    A missing file yields an empty trust store; permission or I/O errors,
+    corrupt host key entries, and unparseable ``@revoked`` lines fail closed
+    by raising. Any key listed in ``@revoked`` is rejected regardless of host.
+    """
+    known_hosts_path = Path(path or KNOWN_HOSTS_PATH).expanduser()
+    try:
+        lines = known_hosts_path.read_text().splitlines()
+    except FileNotFoundError:
+        lines = []
+
+    revoked_keys = set()
+    normal_entries = []
+    for lineno, raw_line in enumerate(lines, 1):
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("@"):
+            parts = line.split(None, 4)
+            if parts[0] == "@revoked":
+                rest = " ".join(parts[1:4]) if len(parts) >= 4 else ""
+                try:
+                    entry = (
+                        paramiko.hostkeys.HostKeyEntry.from_line(rest, lineno)
+                        if rest
+                        else None
+                    )
+                except (
+                    paramiko.hostkeys.InvalidHostKey,
+                    paramiko.SSHException,
+                ) as exc:
+                    raise paramiko.SSHException(
+                        f"Could not parse @revoked entry at {known_hosts_path}:{lineno}"
+                    ) from exc
+                if entry is None:
+                    raise paramiko.SSHException(
+                        f"Could not parse @revoked entry at {known_hosts_path}:{lineno}"
+                    )
+                revoked_keys.add((entry.key.get_name(), entry.key.asbytes()))
+            # Skip @cert-authority (and other markers) while preserving them.
+            continue
+        entry = paramiko.hostkeys.HostKeyEntry.from_line(line, lineno)
+        if entry is not None:
+            normal_entries.append(entry)
+
+    host_keys = _KnownHostKeys(revoked_keys=revoked_keys)
+    seen = set()
+    for entry in normal_entries:
+        key_type = entry.key.get_name()
+        is_revoked = host_keys.is_revoked(entry.key)
+        for hostname in entry.hostnames:
+            if not is_revoked:
+                if (hostname, key_type) in seen:
+                    continue
+                seen.add((hostname, key_type))
+            host_keys._entries.append(
+                paramiko.hostkeys.HostKeyEntry([hostname], entry.key)
+            )
+    return host_keys
+
+
+def _new_ssh_client():
+    """Return an SSH client that trusts known hosts and appends new ones."""
+    host_keys = _load_known_hosts()
+    client = paramiko.SSHClient()
+    client._host_keys = host_keys
+    client.set_missing_host_key_policy(_AppendToKnownHostsPolicy(host_keys))
+    return client
+
+
 def _connect_ssh_client(host, user=None) -> paramiko.SSHClient:
     """Create and connect an SSH client with proper authentication.
 
@@ -4978,9 +5122,9 @@ def _connect_ssh_client(host, user=None) -> paramiko.SSHClient:
         paramiko.SSHClient: A connected SSH client instance
 
     Note:
-        The client is configured to automatically trust the remote host's key.
-        This is a deliberate choice to simplify the connection process, as the server
-        is expected to be under our control.
+        The client trusts a new host's key and appends it to
+        ``~/.ssh/known_hosts``. This is a deliberate choice to simplify the
+        connection process, as the server is expected to be under our control.
     """
     ssh_host, ssh_port = split_ssh_host_port(host)
     pem_path = get_server_pem_path()
@@ -4991,20 +5135,7 @@ def _connect_ssh_client(host, user=None) -> paramiko.SSHClient:
             "https://dallinger.readthedocs.io/latest/docker_support.html"
             "#replacing-a-dsa-key"
         )
-    client = paramiko.SSHClient()
-
-    known_hosts_path = os.path.expanduser("~/.ssh/known_hosts")
-    try:
-        client.load_host_keys(known_hosts_path)
-    except IOError:
-        # Paramiko may try to save host keys during connect(), which requires
-        # the target file to already exist.
-        os.makedirs(os.path.dirname(known_hosts_path), exist_ok=True)
-        Path(known_hosts_path).touch(exist_ok=True)
-        client.load_host_keys(known_hosts_path)
-
-    client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-    client.load_system_host_keys()
+    client = _new_ssh_client()
 
     connect_kwargs = dict(
         hostname=ssh_host,
@@ -5030,6 +5161,12 @@ def _connect_ssh_client(host, user=None) -> paramiko.SSHClient:
             connect(client)
             spinner.ok("Connected.")
         except paramiko.ssh_exception.BadHostKeyException as exc:
+            host_target = known_hosts_target(ssh_host, ssh_port)
+            if getattr(client.get_host_keys(), "is_revoked", lambda *_: False)(exc.key):
+                spinner.fail("✖ Connection failed")
+                raise paramiko.SSHException(
+                    f"Host key for {host_target} is revoked in {KNOWN_HOSTS_PATH}"
+                ) from exc
             # Host key changed — common when an EC2 instance is rebuilt.
             spinner.stop()
             click.echo(
@@ -5046,19 +5183,19 @@ def _connect_ssh_client(host, user=None) -> paramiko.SSHClient:
                 raise click.Abort()
             # Remove all stale entries (all key types) from known_hosts.
             # ssh-keygen -R handles plain and hashed hostnames alike.
-            host_target = known_hosts_target(ssh_host, ssh_port)
             subprocess.run(
-                ["ssh-keygen", "-R", host_target],
+                [
+                    "ssh-keygen",
+                    "-f",
+                    os.path.expanduser(KNOWN_HOSTS_PATH),
+                    "-R",
+                    host_target,
+                ],
                 capture_output=True,
             )
             # Recreate the client from the cleaned known_hosts so no
             # stale keys remain in memory for any key type.
-            client = paramiko.SSHClient()
-            try:
-                client.load_host_keys(known_hosts_path)
-            except IOError:
-                pass
-            client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+            client = _new_ssh_client()
             spinner.start()
             connect(client)
             spinner.ok("Connected (host key updated).")
@@ -5071,14 +5208,6 @@ def _connect_ssh_client(host, user=None) -> paramiko.SSHClient:
     # Deploys can sit idle for minutes (public URL wait, slow /launch);
     # keepalives stop NATs and firewalls from dropping the connection.
     client.get_transport().set_keepalive(30)
-
-    try:
-        client.save_host_keys(known_hosts_path)
-    except IOError as exc:
-        logging.getLogger(__name__).warning(
-            "Could not persist SSH known host for %s: %s", connecting_to, exc
-        )
-
     return client
 
 
