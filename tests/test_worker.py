@@ -208,6 +208,29 @@ def test_cpu_worker_stops_a_job_that_computes_past_its_timeout(tmp_path):
     assert result.returncode == 0, result.stderr
 
 
+def test_cpu_worker_lets_threads_a_job_started_finish(tmp_path):
+    done = tmp_path / "done"
+    code = (
+        "import pathlib, threading, time\n"
+        "def finish():\n"
+        "    time.sleep(0.5)\n"
+        f"    pathlib.Path({str(done)!r}).write_text('done')\n"
+        "threading.Thread(target=finish).start()\n"
+    )
+    result = run_worker(
+        tmp_path,
+        f"""
+        job = self.queues[0].enqueue(exec, {code!r}, {{}})
+        real_work(self, burst=True, logging_level=logging_level)
+        assert job.get_status() == "finished", job.get_status()
+        """,
+        startup_timeout="60",
+        argv=["--cpu"],
+    )
+    assert result.returncode == 0, result.stderr
+    assert done.exists()
+
+
 def test_full_worker_stays_registered_for_its_jobs_timeout(tmp_path):
     result = run_worker(
         tmp_path,
