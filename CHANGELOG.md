@@ -62,6 +62,9 @@
 
 ### Changed
 
+- The `docker_ssh_server` pytest fixture now runs a local ephemeral
+  `registry:2` container instead of pushing test images to `ttl.sh`, avoiding
+  `docker-ssh-smoke` test timeouts when `ttl.sh` is slow or unavailable.
 - Docker Compose healthchecks for PostgreSQL, Redis, and PgBouncer now keep a
   2 s `start_interval` during container startup but relax their steady-state
   `interval` to 30 s (with 3 retries), avoiding constant `runc` healthcheck

@@ -1818,6 +1818,7 @@ def test_docker_ssh_server_teardown_runs_local_cleanup_after_ssh_timeout():
     from dallinger.pytest_docker_ssh import _teardown_docker_ssh_server
 
     container_name = "dallinger-ssh-target-pytest-test"
+    registry_container_name = "dallinger-ssh-registry-pytest-test"
     docker_data_volume = f"{container_name}-docker-data"
     tmp_root = Path("/tmp/fake-teardown-test")
 
@@ -1839,10 +1840,15 @@ def test_docker_ssh_server_teardown_runs_local_cleanup_after_ssh_timeout():
         mock.patch("shutil.rmtree"),
     ):
         _teardown_docker_ssh_server(
-            server, container_name, docker_data_volume, tmp_root
+            server,
+            container_name,
+            docker_data_volume,
+            tmp_root,
+            registry_container_name=registry_container_name,
         )
 
     assert ["docker", "rm", "-f", container_name] in run_command_calls
+    assert ["docker", "rm", "-fv", registry_container_name] in run_command_calls
     assert ["docker", "volume", "rm", "-f", docker_data_volume] in run_command_calls
     server.remove_server.assert_called_once()
 
