@@ -98,6 +98,10 @@
 
 ### Fixed
 
+- `dallinger docker-ssh destroy` for an app that isn't on the server lists
+  the server's apps and suggests the closest name, e.g. "Did you mean
+  my-app?", so that a mistyped `--app` no longer looks like a successful
+  destroy.
 - A worker whose jobs fill its pool stays registered with RQ for as long as
   those jobs may run. Before, its registration could lapse after the worker
   TTL plus 60 seconds, so a long job's worker disappeared from RQ's list of
