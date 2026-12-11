@@ -10,21 +10,21 @@ attrs==26.1.0
     # via
     #   outcome
     #   trio
-bcrypt==5.0.0
+bcrypt==5.1.0
     # via paramiko
 beautifulsoup4==4.15.0
     # via dallinger
 blinker==1.9.0
     # via flask
-boto3==1.44.2
+boto3==1.44.23
     # via dallinger
-botocore==1.44.2
+botocore==1.44.23
     # via
     #   boto3
     #   s3transfer
 build==1.6.1
     # via dallinger
-certifi==2026.10.23
+certifi==2026.11.20
     # via
     #   requests
     #   selenium
@@ -32,7 +32,7 @@ cffi==2.1.1
     # via
     #   cryptography
     #   pynacl
-charset-normalizer==3.5.2
+charset-normalizer==3.5.3
     # via requests
 click==8.5.1
     # via
@@ -41,9 +41,9 @@ click==8.5.1
     #   rq
 croniter==7.0.0
     # via rq
-cryptography==50.0.2
+cryptography==51.0.1
     # via paramiko
-faker==40.54.0
+faker==40.69.0
     # via dallinger
 flask==3.1.3
     # via
@@ -73,7 +73,7 @@ heroku3==5.2.1
     # via dallinger
 honcho==2.0.0
     # via dallinger
-idna==3.20
+idna==3.22
     # via
     #   requests
     #   trio
@@ -103,7 +103,7 @@ outcome==1.3.0.post0
     # via
     #   trio
     #   trio-websocket
-packaging==26.3
+packaging==26.4
     # via
     #   build
     #   dallinger
@@ -112,7 +112,7 @@ paramiko==5.1.0
     # via dallinger
 pexpect==4.9.0
     # via dallinger
-platformdirs==4.14.5
+platformdirs==4.14.10
     # via dallinger
 psutil==7.2.2
     # via dallinger
@@ -141,7 +141,7 @@ python-dateutil==2.9.0.post0
     #   heroku3
 python-json-logger==4.2.0
     # via dallinger
-redis==8.1.0
+redis==8.2.0
     # via
     #   dallinger
     #   rq
@@ -151,11 +151,11 @@ requests==2.34.2
     #   heroku3
 rich==15.0.0
     # via dallinger
-rq==3.0.0
+rq==3.1.0
     # via dallinger
 s3transfer==0.19.3
     # via boto3
-selenium==4.52.0
+selenium==4.55.0
     # via dallinger
 simple-websocket==1.1.0
     # via flask-sock
@@ -165,13 +165,13 @@ sniffio==1.3.1
     # via trio
 sortedcontainers==2.4.0
     # via trio
-soupsieve==4.1
+soupsieve==4.1.4
     # via beautifulsoup4
 sqlalchemy==1.4.54
     # via dallinger
 tenacity==9.2.1
     # via dallinger
-termcolor==3.3.0
+termcolor==3.4.0
     # via yaspin
 timeago==1.0.16
     # via dallinger
@@ -201,7 +201,7 @@ urllib3==2.8.0
     #   selenium
 user-agents==2.2.0
     # via dallinger
-uv==0.13.8
+uv==0.13.14
     # via dallinger
 websocket-client==1.9.2
     # via selenium
