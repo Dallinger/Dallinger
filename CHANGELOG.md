@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Migration Notes
+
+- Docker Compose healthchecks now use `start_interval`, which requires Docker
+  Engine 25.0 or later and Docker Compose 2.24.0 or later on local Docker hosts
+  and `docker-ssh` servers. Existing deployments keep their previous Compose
+  files until redeployed (or until `dallinger docker-ssh servers upgrade` for
+  the shared PostgreSQL container).
+
 ### Added
 
 - CPU job queues and the `cpu_processes_per_worker` setting (default `0`)
@@ -54,6 +62,12 @@
 
 ### Changed
 
+- Docker Compose healthchecks for PostgreSQL, Redis, and PgBouncer now keep a
+  2 s `start_interval` during container startup but relax their steady-state
+  `interval` to 30 s (with 3 retries), avoiding constant `runc` healthcheck
+  CPU overhead on servers running multiple experiments. Redis containers
+  started with `--appendonly yes` also pass `--save ""` to disable redundant
+  RDB snapshots alongside AOF persistence.
 - The pull request template (`.github/PULL_REQUEST_TEMPLATE.md`) and the
   `branch-review` and `release` skills now include a **Risks & benefits**
   section with **Benefits**, **Risks / trade-offs**, and a one-line **Verdict**
