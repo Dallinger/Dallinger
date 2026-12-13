@@ -100,7 +100,7 @@ def debug(verbose, bot, proxy, no_browsers=False, exp_config=None):
 def start_services():
     """Starts postgresql and redis services using docker"""
     os.system(
-        "docker run --rm -d --name dallinger_redis -p 6379:6379 -v dallinger_redis:/data redis redis-server --appendonly yes"
+        "docker run --rm -d --name dallinger_redis -p 6379:6379 -v dallinger_redis:/data redis redis-server --appendonly yes --save ''"
     )
     replace_outdated_postgres_container()
     mount = postgres.data_mount_path(postgres.POSTGRES_MAJOR)

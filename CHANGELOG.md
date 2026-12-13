@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Migration Notes
+
+- Docker Compose healthchecks now use `start_interval`, which requires Docker
+  Engine 25.0 or later and Docker Compose 2.24.0 or later on local Docker hosts
+  and `docker-ssh` servers. Existing deployments keep their previous Compose
+  files until redeployed (or until `dallinger docker-ssh servers upgrade` for
+  the shared PostgreSQL container).
+
 ### Added
 
 - CPU job queues and the `cpu_processes_per_worker` setting (default `0`)
@@ -55,6 +63,25 @@
 
 ### Changed
 
+- The `docker_ssh_server` pytest fixture now runs a local ephemeral
+  `registry:2` container instead of pushing test images to `ttl.sh`, avoiding
+  `docker-ssh-smoke` test timeouts when `ttl.sh` is slow or unavailable.
+- Docker Compose healthchecks for PostgreSQL, Redis, and PgBouncer now keep a
+  2 s `start_interval` during container startup but relax their steady-state
+  `interval` to 30 s (with 3 retries), avoiding constant `runc` healthcheck
+  CPU overhead on servers running multiple experiments. Redis containers
+  started with `--appendonly yes` also pass `--save ""` to disable redundant
+  RDB snapshots alongside AOF persistence.
+- The pull request template (`.github/PULL_REQUEST_TEMPLATE.md`) and the
+  `branch-review` and `release` skills now include a **Risks & benefits**
+  section with **Benefits**, **Risks / trade-offs**, and a one-line **Verdict**
+  so reviewers can weigh each PR at a glance. **Known limitations** now covers
+  only the gaps a PR leaves, with links to follow-up issues.
+- Gunicorn's `when_ready` hook now runs `gc.collect()` and `gc.freeze()` after
+  `gunicorn_when_ready` and before workers fork, keeping pre-fork imports in
+  Python's permanent generation so worker garbage collection (especially Python
+  3.14's incremental GC) does not dirty copy-on-write heap pages across every
+  web worker.
 - `/branch-review` rates a missing test medium only when no test exercises
   the changed behavior, or when a likely regression with real consequences
   would pass the tests. A test that could be stronger is low. In the

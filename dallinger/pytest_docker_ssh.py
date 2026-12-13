@@ -14,11 +14,13 @@ from pathlib import Path
 import pytest
 import requests
 
-IMAGE_BASE_PREFIX = "ttl.sh/dallinger-docker-ssh-tests"
+REGISTRY_IMAGE = "registry:2"
+IMAGE_REPO_PREFIX = "dallinger-docker-ssh-tests"
 SSH_USER = "root"
 SSH_HOST = "localhost"
 SSH_WAIT_SECONDS = 30
 DOCKER_WAIT_SECONDS = 60
+REGISTRY_WAIT_SECONDS = 30
 
 
 def _run_command(command, *, check=True, env=None, cwd=None, timeout=300):
@@ -299,7 +301,13 @@ class DockerSSHServer:
             raise RuntimeError(f"{exc}\n\nRemote diagnostics:\n{diagnostics}") from exc
 
 
-def _teardown_docker_ssh_server(server, container_name, docker_data_volume, tmp_root):
+def _teardown_docker_ssh_server(
+    server,
+    container_name,
+    docker_data_volume,
+    tmp_root,
+    registry_container_name=None,
+):
     if server is not None:
         try:
             server.reset_remote_state()
@@ -310,6 +318,8 @@ def _teardown_docker_ssh_server(server, container_name, docker_data_volume, tmp_
         except Exception:
             pass
     _run_command(["docker", "rm", "-f", container_name], check=False)
+    if registry_container_name is not None:
+        _run_command(["docker", "rm", "-fv", registry_container_name], check=False)
     _run_command(["docker", "volume", "rm", "-f", docker_data_volume], check=False)
     shutil.rmtree(tmp_root, ignore_errors=True)
 
@@ -342,11 +352,18 @@ def docker_ssh_server():
     ssh_key_path = tmp_root / "id_ed25519"
     home_dir = tmp_root / "home"
     home_ssh_dir = home_dir / ".ssh"
-    container_name = f"dallinger-ssh-target-pytest-{uuid.uuid4().hex[:8]}"
+    run_id = uuid.uuid4().hex[:8]
+    container_name = f"dallinger-ssh-target-pytest-{run_id}"
+    registry_container_name = f"dallinger-ssh-registry-pytest-{run_id}"
     docker_data_volume = f"{container_name}-docker-data"
-    image_base_name = f"{IMAGE_BASE_PREFIX}-{uuid.uuid4().hex[:10]}"
     experiment_dir = tmp_root / "bartlett1932"
     ssh_port = _next_open_port()
+    registry_port = _next_open_port()
+    while registry_port == ssh_port:
+        registry_port = _next_open_port()
+    image_base_name = (
+        f"127.0.0.1:{registry_port}/{IMAGE_REPO_PREFIX}-{uuid.uuid4().hex[:10]}"
+    )
 
     shutil.copytree(source_experiment_dir, experiment_dir)
     config_path = experiment_dir / "config.txt"
@@ -361,40 +378,83 @@ def docker_ssh_server():
 
     _run_command(["ssh-keygen", "-t", "ed25519", "-N", "", "-f", str(ssh_key_path)])
 
-    run_target_command = [
+    # Run a local ephemeral registry in the network namespace shared with the
+    # SSH target container so both the host Docker daemon (push) and the inner
+    # Docker daemon (pull) reach it at 127.0.0.1:<registry_port> over HTTP
+    # without touching daemon.json or depending on external registries.
+    run_registry_command = [
         "docker",
         "run",
         "-d",
         "--name",
-        container_name,
+        registry_container_name,
         "--hostname",
         container_name,
-        "--privileged",
-        "--cgroupns=host",
-        "-v",
-        f"{docker_data_volume}:/var/lib/docker",
+        "-e",
+        f"REGISTRY_HTTP_ADDR=0.0.0.0:{registry_port}",
+        "-p",
+        f"127.0.0.1:{registry_port}:{registry_port}",
         "-p",
         f"{ssh_port}:22",
         "-p",
         "80:80",
         "-p",
         "443:443",
+        REGISTRY_IMAGE,
+    ]
+    run_target_command = [
+        "docker",
+        "run",
+        "-d",
+        "--name",
+        container_name,
+        "--network",
+        f"container:{registry_container_name}",
+        "--privileged",
+        "--cgroupns=host",
+        "-v",
+        f"{docker_data_volume}:/var/lib/docker",
         "ubuntu:24.04",
         "sleep",
         "infinity",
     ]
     server = None
     try:
-        run_target = _run_command(run_target_command, check=False)
-        if run_target.returncode != 0:
+        run_registry = _run_command(run_registry_command, check=False)
+        if run_registry.returncode != 0:
             if (
                 "address already in use"
-                in f"{run_target.stdout}\n{run_target.stderr}".lower()
+                in f"{run_registry.stdout}\n{run_registry.stderr}".lower()
             ):
                 pytest.fail(
                     "docker-ssh fixture requires free local ports 80 and 443",
                     pytrace=False,
                 )
+            raise RuntimeError(
+                "Failed to start local Docker registry container.\n"
+                f"STDOUT:\n{run_registry.stdout}\nSTDERR:\n{run_registry.stderr}"
+            )
+
+        registry_url = f"http://127.0.0.1:{registry_port}/v2/"
+        for _ in range(REGISTRY_WAIT_SECONDS):
+            try:
+                response = requests.get(registry_url, timeout=2)
+                if response.status_code == 200:
+                    break
+            except requests.RequestException:
+                pass
+            time.sleep(1)
+        else:
+            registry_logs = _run_command(
+                ["docker", "logs", registry_container_name], check=False
+            )
+            raise RuntimeError(
+                "Local Docker registry did not become available in time.\n"
+                f"STDOUT:\n{registry_logs.stdout}\nSTDERR:\n{registry_logs.stderr}"
+            )
+
+        run_target = _run_command(run_target_command, check=False)
+        if run_target.returncode != 0:
             raise RuntimeError(
                 "Failed to start docker-ssh target container.\n"
                 f"STDOUT:\n{run_target.stdout}\nSTDERR:\n{run_target.stderr}"
@@ -490,7 +550,11 @@ def docker_ssh_server():
         yield server
     finally:
         _teardown_docker_ssh_server(
-            server, container_name, docker_data_volume, tmp_root
+            server,
+            container_name,
+            docker_data_volume,
+            tmp_root,
+            registry_container_name=registry_container_name,
         )
 
 

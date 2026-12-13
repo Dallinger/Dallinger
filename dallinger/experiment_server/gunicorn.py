@@ -1,3 +1,4 @@
+import gc
 import logging
 import multiprocessing
 import os
@@ -29,7 +30,13 @@ def experiment_hook(func_name, *args, **kwargs):
 def when_ready(arbiter):
     # Signal to parent process that server has started
     logger.warning("Ready.")
-    return experiment_hook("gunicorn_when_ready", arbiter)
+    result = experiment_hook("gunicorn_when_ready", arbiter)
+    # Freeze objects imported in the master before gunicorn forks workers so
+    # worker GC (especially Python 3.14's incremental GC) does not dirty
+    # copy-on-write heap pages across every worker.
+    gc.collect()
+    gc.freeze()
+    return result
 
 
 def on_exit(server):

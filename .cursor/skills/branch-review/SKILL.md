@@ -104,8 +104,8 @@ branch diff. Do this even if the current title or description looks close.
   `AGENTS.md`
 - Title: a concise, accurate summary of the committed change
 - Description: follow `.github/PULL_REQUEST_TEMPLATE.md` and keep every section
-  current (LLM use, motivation, behavior, implementation details, known
-  limitations, testing, automatic review)
+  current (LLM use, motivation, behavior, implementation details, risks &
+  benefits with verdict, known limitations, testing, automatic review)
 - Record that `/branch-review` was run in **Automatic code review**
 - If `gh pr edit` fails (classic Projects GraphQL deprecation), use
   `gh api repos/Dallinger/Dallinger/pulls/<n> -X PATCH` instead
