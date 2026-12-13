@@ -301,7 +301,7 @@ class Experiment:
 
     @staticmethod
     def cpu_worker_warm_up():
-        """Load what CPU jobs use, once per CPU worker, before it takes jobs.
+        """Load what CPU jobs use, once per CPU worker, before its first job.
 
         A CPU worker runs each job in a process it forks for the job, so the
         job inherits what this loads (modules, the experiment, SQLAlchemy's
@@ -309,8 +309,9 @@ class Experiment:
         sooner. Override it to import the modules and run, for example on an
         ID that doesn't exist, the queries that the experiment's CPU jobs use.
         The worker configures the SQLAlchemy mappers afterwards, so this
-        needn't. If it raises, the worker logs the error and takes jobs
-        anyway.
+        needn't. Don't start threads here: the worker forks every job's
+        process from this one. If it raises, the worker logs the error and
+        runs the job anyway.
         """
         pass
 

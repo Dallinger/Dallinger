@@ -22,12 +22,12 @@
   `"cpu"`, then `"cpu_low"`, like the `high`, `default` and `low` queues.
   A CPU worker runs each job in a process of its own, so it stops the job
   at its `job_timeout` (RQ's default is 3 minutes) even while it computes.
-  The job's process waits for the threads the job started, such as one that
-  saves a file in the background, before it exits. Before it takes jobs, a
-  CPU worker calls the experiment's new `cpu_worker_warm_up` hook, which can
-  import modules and run queries once, and configures the SQLAlchemy
-  mappers, so that each job's process inherits them instead of loading them
-  again. While the setting is `0`, the ordinary
+  A job finishes only once the non-daemon threads it started, such as one
+  that saves a file in the background, have finished, within its timeout.
+  Before its first job, a CPU worker calls the experiment's new
+  `cpu_worker_warm_up` hook, which can import modules and run queries once,
+  and configures the SQLAlchemy mappers, so that each job's process inherits
+  them instead of loading them again. While the setting is `0`, the ordinary
   workers run CPU jobs too, after their other queues, and can't stop them at
   their timeout while they compute. On shutdown, a CPU worker finishes its
   running job even if it gets more than one signal, unless the platform

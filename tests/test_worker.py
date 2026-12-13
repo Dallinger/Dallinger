@@ -279,6 +279,21 @@ def test_cpu_worker_lets_threads_a_job_started_finish(tmp_path):
     assert done.exists()
 
 
+def test_cpu_job_fails_if_its_thread_outlasts_the_timeout(tmp_path):
+    code = "import threading, time\nthreading.Thread(target=time.sleep, args=(30,)).start()\n"
+    result = run_worker(
+        tmp_path,
+        f"""
+        job = self.queues[0].enqueue(exec, {code!r}, {{}}, job_timeout=1)
+        real_work(self, burst=True, logging_level=logging_level)
+        assert job.get_status() == "failed", job.get_status()
+        """,
+        startup_timeout="60",
+        argv=["--cpu"],
+    )
+    assert result.returncode == 0, result.stderr
+
+
 def test_full_worker_stays_registered_for_its_jobs_timeout(tmp_path):
     result = run_worker(
         tmp_path,

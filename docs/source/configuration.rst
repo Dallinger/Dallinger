@@ -622,8 +622,8 @@ Setting                           What it sets
     is 3 minutes). Each task's process starts as a copy of its CPU worker,
     so an experiment can make tasks start sooner by loading what they use
     once, in ``Experiment.cpu_worker_warm_up``, which each CPU worker calls
-    before it takes tasks. The CPU queues mirror the priority queues: ``cpu_high``,
-    ``cpu`` and ``cpu_low`` (for example
+    before its first task. The CPU queues mirror the priority queues:
+    ``cpu_high``, ``cpu`` and ``cpu_low`` (for example
     ``dallinger.db.get_queue("cpu_high")``), taken in that order. Default
     ``0``: then the ordinary workers run CPU tasks too, after their other
     queues. They can't stop a task at its ``job_timeout`` while it computes
