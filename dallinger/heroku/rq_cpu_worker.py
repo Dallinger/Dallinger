@@ -20,11 +20,12 @@ the worker kills the job's process, threads and all, 60 to 90 seconds after
 it.
 
 A job's process starts as a copy of the worker, and whatever it loads is
-lost when it exits. So without help, every job imports modules, compiles
-its SQL statements and so on afresh, which can add a large fraction of a
-second to each job. Before it takes jobs, the worker therefore calls the
-experiment's ``cpu_worker_warm_up``, which can load these once for all of
-them.
+lost when it exits. So without help, every job configures SQLAlchemy's
+mappers, imports modules, compiles its SQL statements and so on afresh,
+which can add most of a second to each job. Before it takes jobs, the
+worker therefore calls the experiment's ``cpu_worker_warm_up``, which can
+load modules and run queries once for all of them, and then configures the
+mappers.
 
 A CPU worker shares its dyno or container with the ordinary worker that
 started it, and on shutdown it and its job's process can get ``SIGTERM``
@@ -39,6 +40,7 @@ import signal
 import threading
 
 from rq.worker import Worker, signal_name
+from sqlalchemy.orm import configure_mappers
 
 from dallinger import db
 from dallinger.utils import get_exp_klass
@@ -70,20 +72,27 @@ class CPUWorker(Worker):
         return super().work(*args, **kwargs)
 
     def warm_up(self):
-        """Run the experiment's ``cpu_worker_warm_up``, then freeze what it
-        loaded, so that each job's process starts with it already loaded."""
-        exp_klass = get_exp_klass()
-        if exp_klass is not None:
-            try:
+        """Run the experiment's ``cpu_worker_warm_up`` and configure the
+        SQLAlchemy mappers, then freeze what they loaded, so that each job's
+        process starts with it already loaded."""
+        try:
+            exp_klass = get_exp_klass()
+            if exp_klass is not None:
                 exp_klass.cpu_worker_warm_up()
-            except Exception:
-                self.log.exception(
-                    "The experiment's cpu_worker_warm_up failed; "
-                    "jobs will load what they need themselves"
-                )
-            finally:
-                db.session.remove()
-                db.engine.dispose()
+        except Exception:
+            self.log.exception(
+                "The experiment's cpu_worker_warm_up failed; "
+                "jobs will load what it would have loaded themselves"
+            )
+        try:
+            # With many models, configuring the mappers can take most of a
+            # second, which every job would otherwise spend again.
+            configure_mappers()
+        except Exception:
+            self.log.exception("Configuring the SQLAlchemy mappers failed")
+        finally:
+            db.session.remove()
+            db.engine.dispose()
         # Freezing keeps garbage collection in a job's process from scanning
         # the inherited objects and copying the memory pages they live in.
         gc.collect()

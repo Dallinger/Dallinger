@@ -25,8 +25,9 @@
   The job's process waits for the threads the job started, such as one that
   saves a file in the background, before it exits. Before it takes jobs, a
   CPU worker calls the experiment's new `cpu_worker_warm_up` hook, which can
-  import modules and run queries once, so that each job's process inherits
-  them instead of loading them again. While the setting is `0`, the ordinary
+  import modules and run queries once, and configures the SQLAlchemy
+  mappers, so that each job's process inherits them instead of loading them
+  again. While the setting is `0`, the ordinary
   workers run CPU jobs too, after their other queues, and can't stop them at
   their timeout while they compute. On shutdown, a CPU worker finishes its
   running job even if it gets more than one signal, unless the platform

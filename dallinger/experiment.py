@@ -308,7 +308,9 @@ class Experiment:
         compiled statements) instead of loading it again, and the job starts
         sooner. Override it to import the modules and run, for example on an
         ID that doesn't exist, the queries that the experiment's CPU jobs use.
-        If it raises, the worker logs the error and takes jobs anyway.
+        The worker configures the SQLAlchemy mappers afterwards, so this
+        needn't. If it raises, the worker logs the error and takes jobs
+        anyway.
         """
         pass
 
