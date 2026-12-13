@@ -19,6 +19,13 @@ job started before it exits. Their time counts towards the job's timeout:
 the worker kills the job's process, threads and all, 60 to 90 seconds after
 it.
 
+A job's process starts as a copy of the worker, and whatever it loads is
+lost when it exits. So without help, every job imports modules, compiles
+its SQL statements and so on afresh, which can add a large fraction of a
+second to each job. Before it takes jobs, the worker therefore calls the
+experiment's ``cpu_worker_warm_up``, which can load these once for all of
+them.
+
 A CPU worker shares its dyno or container with the ordinary worker that
 started it, and on shutdown it and its job's process can get ``SIGTERM``
 more than once: Heroku sends it to every process, and the ordinary worker
@@ -27,12 +34,14 @@ after the running job, it ignores later ones, and the job's process ignores
 both.
 """
 
+import gc
 import signal
 import threading
 
 from rq.worker import Worker, signal_name
 
 from dallinger import db
+from dallinger.utils import get_exp_klass
 
 
 class CPUWorker(Worker):
@@ -55,6 +64,30 @@ class CPUWorker(Worker):
             self.name,
             signal_name(signum),
         )
+
+    def work(self, *args, **kwargs):
+        self.warm_up()
+        return super().work(*args, **kwargs)
+
+    def warm_up(self):
+        """Run the experiment's ``cpu_worker_warm_up``, then freeze what it
+        loaded, so that each job's process starts with it already loaded."""
+        exp_klass = get_exp_klass()
+        if exp_klass is not None:
+            try:
+                exp_klass.cpu_worker_warm_up()
+            except Exception:
+                self.log.exception(
+                    "The experiment's cpu_worker_warm_up failed; "
+                    "jobs will load what they need themselves"
+                )
+            finally:
+                db.session.remove()
+                db.engine.dispose()
+        # Freezing keeps garbage collection in a job's process from scanning
+        # the inherited objects and copying the memory pages they live in.
+        gc.collect()
+        gc.freeze()
 
     def setup_work_horse_signals(self):
         signal.signal(signal.SIGINT, signal.SIG_IGN)

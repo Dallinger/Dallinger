@@ -208,6 +208,54 @@ def test_cpu_worker_stops_a_job_that_computes_past_its_timeout(tmp_path):
     assert result.returncode == 0, result.stderr
 
 
+def test_cpu_jobs_inherit_what_the_experiment_warmed_up(tmp_path):
+    out = tmp_path / "out"
+    code = (
+        "import builtins, pathlib\n"
+        f"pathlib.Path({str(out)!r}).write_text(builtins.warmed_up)\n"
+    )
+    result = run_worker(
+        tmp_path,
+        f"""
+        job = self.queues[0].enqueue(exec, {code!r}, {{}})
+        real_work(self, burst=True, logging_level=logging_level)
+        assert job.get_status() == "finished", job.get_status()
+        """,
+        before_main=(
+            "import builtins\n"
+            "from dallinger.experiment import Experiment\n"
+            "Experiment.cpu_worker_warm_up = staticmethod(\n"
+            "    lambda: setattr(builtins, 'warmed_up', 'yes')\n"
+            ")\n"
+        ),
+        startup_timeout="60",
+        argv=["--cpu"],
+    )
+    assert result.returncode == 0, result.stderr
+    assert out.read_text() == "yes"
+
+
+def test_cpu_worker_takes_jobs_when_the_warm_up_fails(tmp_path):
+    result = run_worker(
+        tmp_path,
+        """
+        job = self.queues[0].enqueue(len, "abc")
+        real_work(self, burst=True, logging_level=logging_level)
+        assert job.get_status() == "finished", job.get_status()
+        """,
+        before_main=(
+            "from dallinger.experiment import Experiment\n"
+            "def fail():\n"
+            "    raise RuntimeError('warm-up broke')\n"
+            "Experiment.cpu_worker_warm_up = staticmethod(fail)\n"
+        ),
+        startup_timeout="60",
+        argv=["--cpu"],
+    )
+    assert result.returncode == 0, result.stderr
+    assert "warm-up broke" in result.stderr
+
+
 def test_cpu_worker_lets_threads_a_job_started_finish(tmp_path):
     done = tmp_path / "done"
     code = (
