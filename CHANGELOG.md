@@ -119,6 +119,10 @@
   movement stalled or jumped. The reloader now scans in a thread of gevent's
   thread pool, and the server makes `psycopg2` cooperative with gevent, as
   gunicorn's workers already do.
+- `DockerSSHServer.reset_remote_state()` in the `docker-ssh` pytest fixture
+  no longer runs `docker system prune -af --volumes`, keeping pulled images
+  cached across tests instead of repeatedly re-pulling them from Docker Hub
+  and triggering `429 Too Many Requests` rate limits in CI.
 
 ## [v13.1.0](https://github.com/dallinger/dallinger/tree/v13.1.0) (2026-11-13)
 
