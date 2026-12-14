@@ -499,7 +499,7 @@ rq==3.0.0
     # via dallinger
 ruff==0.17.5
     # via dallinger
-s3transfer==0.19.3
+s3transfer==0.19.4
     # via boto3
 selenium==4.52.0
     # via dallinger
