@@ -58,6 +58,8 @@ dependencies = [
     "rich",
     "rq>=3,<4",
     "selenium",
+    # Required by heroku3, which imports six without declaring it in its package metadata.
+    "six",
     "sqlalchemy<2",
     "tenacity",
     "timeago",

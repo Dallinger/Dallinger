@@ -98,6 +98,10 @@
 
 ### Fixed
 
+- Declare `six` in `pyproject.toml` dependencies because `heroku3` imports it
+  without declaring it in its package metadata. Unconstrained installs broke on
+  import once `botocore>=1.45.0` allowed `python-dateutil>=4.0.0`, which
+  dropped its transitive `six` dependency.
 - A worker whose jobs fill its pool stays registered with RQ for as long as
   those jobs may run. Before, its registration could lapse after the worker
   TTL plus 60 seconds, so a long job's worker disappeared from RQ's list of
@@ -119,6 +123,10 @@
   movement stalled or jumped. The reloader now scans in a thread of gevent's
   thread pool, and the server makes `psycopg2` cooperative with gevent, as
   gunicorn's workers already do.
+
+### Updated
+
+- Updated Python dependencies.
 
 ## [v13.1.0](https://github.com/dallinger/dallinger/tree/v13.1.0) (2026-11-13)
 
