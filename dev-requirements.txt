@@ -90,7 +90,7 @@ coverage==7.17.3
     #   dallinger
 coverage-pth==0.0.2
     # via dallinger
-croniter==7.0.0
+croniter==8.0.0
     # via rq
 cryptography==50.0.2
     # via paramiko
