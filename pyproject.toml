@@ -50,7 +50,10 @@ dependencies = [
     "platformdirs",
     "psycogreen",
     "psycopg2",
-    "psutil",
+    # 7.2.2 can raise EINVAL while waiting for a process to exit on Linux.
+    # https://github.com/giampaolo/psutil/issues/2715
+    "psutil!=7.2.2; sys_platform == 'linux'",
+    "psutil; sys_platform != 'linux'",
     "pygtail",
     "python-json-logger>=3.1",
     "redis",

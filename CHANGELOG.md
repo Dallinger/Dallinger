@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Avoid psutil 7.2.2 on Linux because an exiting process could trigger
+  `pidfd_open()` to raise `EINVAL` and interrupt local server cleanup.
+
 ## [v13.2.0](https://github.com/dallinger/dallinger/tree/v13.2.0) (2026-12-15)
 
 ### Migration Notes
