@@ -6,6 +6,7 @@ import threading
 import time
 from unittest import mock
 
+import psutil
 import pytest
 import redis
 
@@ -144,6 +145,37 @@ class TestHerokuClockTasks:
             check_db_for_missing_notifications()
 
             check.assert_called()
+
+    def test_warns_only_on_idle_transactions_in_this_database(self, capsys):
+        from sqlalchemy import create_engine, text
+        from sqlalchemy.engine import make_url
+        from sqlalchemy.exc import OperationalError
+
+        from dallinger import db
+        from dallinger.heroku.clock import warn_on_idle_transactions
+
+        other_db = create_engine(make_url(db.db_url).set(database="postgres"))
+        try:
+            try:
+                theirs = other_db.connect()
+            except OperationalError as e:
+                pytest.skip(f"Can't connect to the postgres database: {e}")
+            with theirs, db.engine.connect() as ours, db.engine.connect() as busy:
+                ours.execute(text("SELECT 'ours'"))
+                theirs.execute(text("SELECT 'theirs'"))
+                busy_pid = busy.execute(text("SELECT pg_backend_pid()")).scalar()
+                time.sleep(1.5)
+                busy.execute(text("SELECT 'busy'"))
+                warn_on_idle_transactions()
+        finally:
+            other_db.dispose()
+
+        out = capsys.readouterr().out
+        assert "SELECT 'ours'" in out
+        assert "idle_time=" in out
+        assert "transaction_age=" in out
+        assert "SELECT 'theirs'" not in out
+        assert f"pid={busy_pid}," not in out
 
     def test_does_nothing_if_assignment_still_current(
         self, a, active_config, run_check, recruiters
@@ -820,6 +852,53 @@ def test_worker_greenlets_per_process_sizes_gevent_and_redis_pools(
     worker_kwargs, pool_connections = worker_options(stub_config)
     assert worker_kwargs["pool_size"] == greenlets
     assert pool_connections == max_connections
+
+
+@pytest.mark.parametrize(
+    "cpu, cpu_processes, queues",
+    [
+        (False, 0, ["high", "default", "low", "cpu_high", "cpu", "cpu_low"]),
+        (False, 2, ["high", "default", "low"]),
+        (True, 2, ["cpu_high", "cpu", "cpu_low"]),
+    ],
+)
+def test_cpu_jobs_go_to_cpu_workers_when_there_are_any(
+    stub_config, cpu, cpu_processes, queues
+):
+    from dallinger_scripts.worker import worker_queues
+
+    stub_config.set("cpu_processes_per_worker", cpu_processes)
+    assert worker_queues(stub_config, cpu=cpu) == queues
+
+
+def test_procfile_wrapper_repr_survives_processes_that_exit():
+    from dallinger.heroku.tools import LocalProcfileWrapper
+
+    wrapper = LocalProcfileWrapper.__new__(LocalProcfileWrapper)
+    wrapper._runner = mock.Mock(pid=1)
+    vanished = mock.Mock(pid=2)
+    vanished.name.side_effect = SystemError("vanished")
+    worker = mock.Mock(pid=3, status=mock.Mock(return_value="running"))
+    worker.name.return_value = "python3"
+    worker.cmdline.return_value = ["python3", "worker.py"]
+    wrapper._runner.children.return_value = [vanished, worker]
+    assert repr(wrapper) == (
+        "<LocalProcfileWrapper pid='1', children: "
+        "[\"<Process pid='3', name='python3 worker.py', status='running'>\"]>"
+    )
+    wrapper._runner.children.side_effect = psutil.NoSuchProcess(1)
+    assert repr(wrapper) == "<LocalProcfileWrapper (not running)>"
+
+
+@pytest.mark.parametrize(
+    "error", [psutil.NoSuchProcess(1), OSError("vanished"), SystemError("vanished")]
+)
+def test_children_of_a_process_that_exits_are_empty(error):
+    from dallinger.heroku.tools import _children
+
+    process = mock.Mock()
+    process.children.side_effect = error
+    assert _children(process) == []
 
 
 @pytest.mark.usefixtures("bartlett_dir")

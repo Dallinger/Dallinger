@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "dallinger"
-version = "12.5.0a1"
+version = "13.2.0a1"
 maintainers = [
   {name = "Jordan Suchow", email = "jws@stevens.edu"},
   {name = "Peter Harrison", email = "pmch2@cam.ac.uk"},
@@ -52,13 +52,14 @@ dependencies = [
     "psycopg2",
     "psutil",
     "pygtail",
-    "python-json-logger",
+    "python-json-logger>=3.1",
     "redis",
     "requests",
     "rich",
-    "rpds-py<2026.5.1",
-    "rq",
+    "rq>=3,<4",
     "selenium",
+    # Required by heroku3, which imports six without declaring it in its package metadata.
+    "six",
     "sqlalchemy<2",
     "tenacity",
     "timeago",
@@ -130,6 +131,9 @@ Repository = "https://github.com/Dallinger/Dallinger"
 "dallinger/docker/ssh_templates/front-door-services.yml.j2" = "dallinger/docker/ssh_templates/front-door-services.yml.j2"
 "dallinger/docker/ssh_templates/Dockerfile.controller" = "dallinger/docker/ssh_templates/Dockerfile.controller"
 "dallinger/docker/ssh_templates/Dockerfile.cloudflared" = "dallinger/docker/ssh_templates/Dockerfile.cloudflared"
+"dallinger/docker/ssh_templates/Dockerfile.pgbouncer" = "dallinger/docker/ssh_templates/Dockerfile.pgbouncer"
+"dallinger/docker/ssh_templates/Dockerfile.caddy" = "dallinger/docker/ssh_templates/Dockerfile.caddy"
+"dallinger/docker/ssh_templates/Dockerfile.dozzle" = "dallinger/docker/ssh_templates/Dockerfile.dozzle"
 "dallinger/docker/ssh_templates/docker-compose-server.yml.j2" = "dallinger/docker/ssh_templates/docker-compose-server.yml.j2"
 
 [tool.hatch.build.targets.wheel]

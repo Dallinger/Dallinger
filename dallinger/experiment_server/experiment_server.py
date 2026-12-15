@@ -125,16 +125,16 @@ def _load_config():
 
 
 @app.before_request
-@launch_error_guard(
-    "Failed to load experiment before /launch while checking protected routes"
-)
 def check_for_protected_routes():
-    if current_user.is_authenticated:
-        return
-
     try:
         active_rule = request.url_rule.rule
     except AttributeError:
+        return
+    if active_rule == "/launch":
+        # ``launch`` checks its own credentials; don't instantiate the experiment.
+        return
+
+    if current_user.is_authenticated:
         return
 
     protected = Experiment(no_configure=True).protected_routes
@@ -145,16 +145,14 @@ def check_for_protected_routes():
 
 
 def _config():
-    from .dashboard import should_auto_authenticate
-
     app.secret_key = app.config["SECRET_KEY"] = os.environ.get("FLASK_SECRET_KEY")
     config = get_config(load=True)
 
-    if should_auto_authenticate() or config.get("dashboard_password", None):
-        app.config["ADMIN_USER"] = dashboard.User(
-            userid=config.get("dashboard_user", "admin"),
-            password=config.get("dashboard_password", ""),
-        )
+    # Set every time so it tracks the config; an empty password matches nothing.
+    app.config["ADMIN_USER"] = dashboard.User(
+        userid=config.get("dashboard_user", None) or "admin",
+        password=config.get("dashboard_password", None) or "",
+    )
 
     return config
 
@@ -268,8 +266,7 @@ if exp_klass is not None:  # pragma: no cover
 
 # Ideally, we'd only load recruiter routes if the recruiter is active, but
 # it turns out this is complicated, so for now we always register our
-# primary recruiters' routes:
-app.register_blueprint(recruiters.mturk_routes)
+# primary recruiter's routes:
 app.register_blueprint(recruiters.prolific_routes)
 
 # Load dashboard routes and login setup
@@ -463,18 +460,11 @@ def handle_error():
     details["error_type"] = error_type
     details["error_text"] = error_text
 
-    if participant_id is None and worker_id:
-        participants = (
-            session.query(models.Participant).filter_by(worker_id=worker_id).all()
-        )
-        if participants:
-            participant = participants[0]
-            if not assignment_id:
-                assignment_id = participant.assignment_id
-
     if participant_id is None and assignment_id:
         participants = (
-            session.query(models.Participant).filter_by(worker_id=assignment_id).all()
+            session.query(models.Participant)
+            .filter_by(assignment_id=assignment_id)
+            .all()
         )
         if participants:
             participant = participants[0]
@@ -482,9 +472,21 @@ def handle_error():
             if not worker_id:
                 worker_id = participant.worker_id
 
+    if participant_id is None and worker_id:
+        participants = (
+            session.query(models.Participant).filter_by(worker_id=worker_id).all()
+        )
+        if participants:
+            participant = participants[0]
+            participant_id = participant.id
+            if not assignment_id:
+                assignment_id = participant.assignment_id
+
     if participant_id is not None:
-        _worker_complete(participant_id)
-        completed = True
+        exp = Experiment()
+        if _worker_status_refusal(exp, participant_id) is None:
+            _worker_complete(participant_id, exp=exp)
+            completed = True
 
     details["request_data"].update(
         {"worker_id": worker_id, "hit_id": hit_id, "participant_id": participant_id}
@@ -525,7 +527,51 @@ def handle_error():
 
 @app.route("/launch", methods=["POST"])
 def launch():
-    """Launch the experiment."""
+    """Launch the experiment, if the request has the dashboard credentials.
+
+    Launching runs the experiment's setup and opens recruitment, which can
+    publish studies and spend money, so only the deployer may call it. The
+    deploy commands send the dashboard user and password with HTTP Basic
+    authentication.
+    """
+    if _is_cross_site_request():
+        app.logger.warning("Refused a cross-site POST /launch.")
+        return error_response(
+            error_text="The experiment can't be launched from another site's page.",
+            status=403,
+            simple=True,
+        )
+    if not dashboard.is_admin_authorization(request.authorization):
+        app.logger.warning(
+            "Refused a POST /launch with a missing or wrong dashboard login."
+        )
+        return error_response(
+            error_text="Launching the experiment requires the dashboard "
+            "user and password (HTTP Basic authentication).",
+            status=403,
+            simple=True,
+        )
+    return launch_experiment()
+
+
+def _is_cross_site_request():
+    """Return whether a browser sent the request from another site's page.
+
+    Browsers attach saved HTTP Basic credentials, such as the dashboard login
+    ``dallinger debug`` opens, to cross-site form posts too. Deploy clients
+    (requests, curl) send neither ``Sec-Fetch-Site`` nor ``Origin``.
+    """
+    fetch_site = request.headers.get("Sec-Fetch-Site")
+    if fetch_site is not None:
+        return fetch_site not in ("same-origin", "none")
+    origin = request.headers.get("Origin")
+    if origin is None:
+        return False
+    return origin.rstrip("/").lower() != request.host_url.rstrip("/").lower()
+
+
+def launch_experiment():
+    """Set up the experiment, open recruitment and start background tasks."""
     try:
         db.init_db(drop_all=False)
         exp = Experiment()
@@ -1037,6 +1083,17 @@ def create_participant(worker_id, hit_id, assignment_id, mode, entry_information
     )
 
     duplicate_id = None
+    if duplicate and duplicate.worker_id != worker_id:
+        db.logger.warning(
+            "Refused a signup that reuses working participant %s's assignment_id "
+            "with a different worker_id.",
+            duplicate.id,
+        )
+        session.rollback()
+        return error_response(
+            error_type="/participant POST: assignment belongs to another worker.",
+            status=403,
+        )
     if duplicate:
         msg = """
             {} has reused assignment_id while existing participant is
@@ -1857,24 +1914,6 @@ def transformation_post(node_id, info_in_id, info_out_id):
     return success_response(transformation=transformation.__json__())
 
 
-@app.route("/notifications", methods=["POST", "GET"])
-@crossdomain(origin="*")
-def api_notifications():
-    """Receive MTurk REST notifications."""
-    event_type = request.values["Event.1.EventType"]
-    assignment_id = request.values.get("Event.1.AssignmentId")
-    participant_id = request.values.get("participant_id")
-
-    # Add the notification to the queue.
-    db.logger.debug(
-        "rq: Queueing %s with id: %s for worker_function", event_type, assignment_id
-    )
-    q.enqueue(worker_function, event_type, assignment_id, participant_id)
-    db.logger.debug("rq: Submitted Queue Length: %d (%s)", len(q), ", ".join(q.job_ids))
-
-    return success_response()
-
-
 def check_for_duplicate_assignments(participant):
     """Check that the assignment_id of the participant is unique.
 
@@ -1910,8 +1949,13 @@ def worker_complete():
             error_type="bad request", error_text="participantId parameter is required"
         )
 
+    exp = Experiment()
+    refusal = _worker_status_refusal(exp, participant_id)
+    if refusal is not None:
+        return refusal
+
     try:
-        _worker_complete(participant_id)
+        _worker_complete(participant_id, exp=exp)
     except KeyError:
         return error_response(
             error_type="ParticipantId not found: {}".format(participant_id)
@@ -1920,10 +1964,22 @@ def worker_complete():
     return success_response(status="success")
 
 
-def _worker_complete(participant_id):
+def _worker_status_refusal(exp, participant_id):
+    """Return ``exp``'s response refusing a status update, or ``None``.
+
+    An unknown ``participant_id`` returns ``None`` so the route reports it.
+    """
+    participant = session.query(models.Participant).filter_by(id=participant_id).first()
+    if participant is None:
+        return None
+    return exp.check_worker_status(participant)
+
+
+def _worker_complete(participant_id, exp=None):
     # Lock the participant row, then check and update status to avoid
     # double-submits:
-    exp = Experiment()
+    if exp is None:
+        exp = Experiment()
 
     participant = (
         session.query(models.Participant)
@@ -1974,6 +2030,10 @@ def worker_failed():
         return error_response(
             error_type="bad request", error_text="participantId parameter is required"
         )
+
+    refusal = _worker_status_refusal(Experiment(), participant_id)
+    if refusal is not None:
+        return refusal
 
     try:
         _worker_failed(participant_id)

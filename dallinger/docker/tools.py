@@ -25,6 +25,7 @@ from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 
+from dallinger.docker import postgres
 from dallinger.docker.wheel_filename import parse_wheel_filename
 from dallinger.utils import (
     JSON_LOGFILE,
@@ -84,6 +85,7 @@ def docker_worker_processes(config):
 docker_compose_template = Template(
     abspath_from_egg("dallinger", "dallinger/docker/docker-compose.yml.j2").read_text()
 )
+docker_compose_template.globals.update(postgres.template_vars())
 
 # Appended to custom Dockerfiles when a local Dallinger wheel is staged, so the
 # image runs that tree even if the Dockerfile installed a pinned Dallinger.
@@ -333,12 +335,18 @@ def get_base_image(experiment_tmp_path: str, needs_chrome: bool = False) -> str:
     of dallinger required by the experiment.
     Returns a docker image name and tag. For example:
     `ghcr.io/dallinger/dallinger-bot:7.1.0`
+
+    A non-empty ``DALLINGER_BASE_IMAGE_TAG`` environment variable replaces
+    the tag, for example ``latest`` while the pinned version's image is not
+    published yet.
     """
-    dallinger_version = get_required_dallinger_version(experiment_tmp_path)
     base_image_name = "ghcr.io/dallinger/dallinger"
     if needs_chrome:
         base_image_name += "-bot"
-    return f"{base_image_name}:{dallinger_version or 'latest'}"
+    tag = os.environ.get("DALLINGER_BASE_IMAGE_TAG", "").strip()
+    if not tag:
+        tag = get_required_dallinger_version(experiment_tmp_path) or "latest"
+    return f"{base_image_name}:{tag}"
 
 
 _COMMENT_RE = re.compile(r"(^|\s+)#.*$")

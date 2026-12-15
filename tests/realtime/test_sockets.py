@@ -1,5 +1,4 @@
 import json
-import socket
 import time
 from unittest.mock import Mock, patch
 
@@ -18,6 +17,7 @@ from dallinger.models import RealtimeSession
 from dallinger.realtime import delivery, session_sockets, store
 from dallinger.realtime.core import run_pass
 from dallinger.realtime.jobs import write_ending
+from dallinger.utils import normalized_participant_id
 from tests.realtime.helpers import CLOCK, TurnTally, create_session
 
 pytestmark = pytest.mark.usefixtures("redis_conn", "realtime_experiment")
@@ -56,6 +56,10 @@ def sockets(pubsub, monkeypatch):
     sockets.pubsub_conn.pubsub.return_value = pubsub
     monkeypatch.setattr(sockets, "chat_backend", sockets.ChatBackend())
     monkeypatch.setattr(socket_admission, "_process_experiment", None)
+    # These tests name players by id without creating their participants.
+    monkeypatch.setattr(
+        socket_admission, "resolve_participant_id", normalized_participant_id
+    )
     monkeypatch.setattr(sockets, "_process_games", None)
     yield sockets
     gevent.wait()
@@ -89,13 +93,11 @@ class Parked:
 
     close_reason = None
     close_message = None
-    mode = "werkzeug"
 
     def __init__(self):
         self.connected = True
         self.event = Event()
         self.closed_with = None
-        self.sock = Mock()
 
     def receive(self):
         while self.connected:
@@ -482,7 +484,7 @@ def withheld_session_listener(sockets):
 
 
 class TestWaitingForASession:
-    def test_a_waiting_socket_is_sent_the_newest_running_session(self, sockets):
+    def test_a_waiting_socket_is_sent_the_newest_session(self, sockets):
         session_of()
         newest = session_of()
         ws = scripted()
@@ -525,15 +527,19 @@ class TestWaitingForASession:
 
         assert sent == {older: [started_frame(newer)], newer: []}
 
-    def test_nothing_is_sent_for_a_session_whose_ending_is_saved(self, sockets):
+    def test_a_session_whose_ending_is_saved_is_sent_unless_the_page_has_it(
+        self, sockets
+    ):
         session_id = session_of()
         end_session(session_id)
         write_ending(int(session_id))
-        ws = scripted()
+        sent = {}
+        for after in (None, session_id):
+            ws = scripted()
+            wait(sockets, ws, after_session=after)
+            sent[after] = sent_frames(ws)
 
-        wait(sockets, ws)
-
-        assert sent_frames(ws) == []
+        assert sent == {None: [started_frame(session_id)], session_id: []}
 
     def test_a_session_not_yet_in_redis_isnt_sent(self, sockets):
         with db.session_factory() as own:
@@ -614,7 +620,7 @@ class TestWaitingForASession:
         ws = scripted()
         lost = OperationalError("SELECT", {}, Exception("lost"))
 
-        with patch.object(store, "newest_running_session", side_effect=lost):
+        with patch.object(store, "newest_session", side_effect=lost):
             wait(sockets, ws)
 
         ws.close.assert_called_once_with(
@@ -813,7 +819,6 @@ class TestShutdown:
         assert all(each.dead for each in serving)
         going_away = (sockets.GOING_AWAY_CLOSE_CODE, "server shutting down")
         assert player.closed_with == bystander.closed_with == going_away
-        player.sock.shutdown.assert_called_once_with(socket.SHUT_WR)
         assert types_of(session_id) == ["join", "leave"]
         assert not sockets.chat_backend.open_clients
 

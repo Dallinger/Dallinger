@@ -2,8 +2,680 @@
 
 ## [Unreleased]
 
+### Migration Notes
+
+- Docker Compose healthchecks now use `start_interval`, which requires Docker
+  Engine 25.0 or later and Docker Compose 2.24.0 or later on local Docker hosts
+  and `docker-ssh` servers. Existing deployments keep their previous Compose
+  files until redeployed (or until `dallinger docker-ssh servers upgrade` for
+  the shared PostgreSQL container).
+
+### Added
+
+- CPU job queues and the `cpu_processes_per_worker` setting (default `0`)
+  for jobs that compute for long, such as audio analyses. A worker runs up
+  to `worker_greenlets_per_process` jobs at once, and a job that computes
+  without waiting on the network or the database stalls all of them,
+  including jobs holding database locks that requests are waiting for.
+  Each worker process starts `cpu_processes_per_worker` CPU workers beside
+  it, which take jobs one at a time from `get_queue("cpu_high")`, then
+  `"cpu"`, then `"cpu_low"`, like the `high`, `default` and `low` queues.
+  A CPU worker runs each job in a process of its own, so it stops the job
+  at its `job_timeout` (RQ's default is 3 minutes) even while it computes.
+  While the setting is `0`, the ordinary workers run CPU jobs too, after
+  their other queues, and can't stop them at their timeout while they
+  compute. On shutdown, a CPU worker finishes its running job even if it
+  gets more than one signal, unless the platform kills it. Docker worker
+  containers now get 30 seconds to stop, as on Heroku.
+- A real-time game type can define `handle_ending(session_row)`, which
+  Dallinger calls once per session when it writes the session's ending, after
+  the session's effects, however the session ended, including at its
+  `max_duration`. Like `handle_effect`, it runs on a worker and its database
+  changes are saved together with the ending, so a game can record each
+  player's result from the outcome without a separate job.
+- A socket's `predict` option gets a third argument, `sentAt`: the session
+  time when the page sent the message, or `null` if it wasn't known yet. It
+  stays the same each time the message is predicted again after a new view,
+  so a prediction can say when something happens, such as when a moving
+  piece arrives.
+- Players can join a real-time session while it's played, and finish before
+  it ends. `add_realtime_player(session_id, participant)` adds a player to a
+  running session, and the game type's new `on_add(state, player_id, now)`
+  makes room for them. A game type's new `is_done(state, player_id)` can end
+  one player's game early, and the new
+  `handle_player_ending(session_row, player_id, ending)` can pay them. Their
+  pages get the same frames as for the session's ending, so page code needs
+  no change. See
+  [Players Who Join or Finish During a Session](https://dallinger.readthedocs.io/latest/realtime_games.html#players-who-join-or-finish-during-a-session)
+  for how this works with `members`, `join_timeout` and payment.
+- Real-time runners count what they do in redis, for load tests:
+  `realtime_runner_stats()` returns how many runners are running, how long
+  they were busy, and for each game type, its passes, the time they took,
+  and how many ticks ran, and how many messages from pages were applied,
+  within each range of delay.
+- A real-time game type can define `end_reason(state)`, which gives the
+  session's end reason once `is_over` returns true, such as `"timeout"` for
+  a limit the game keeps itself, instead of `"finished"`. Likewise,
+  `done_reason(state, player_id)` gives a player's reason once `is_done`
+  returns true for them, instead of `"done"`. Both must return a non-empty
+  string, or the session fails.
+
 ### Changed
 
+- The `docker_ssh_server` pytest fixture now runs a local ephemeral
+  `registry:2` container instead of pushing test images to `ttl.sh`, avoiding
+  `docker-ssh-smoke` test timeouts when `ttl.sh` is slow or unavailable.
+- Docker Compose healthchecks for PostgreSQL, Redis, and PgBouncer now keep a
+  2 s `start_interval` during container startup but relax their steady-state
+  `interval` to 30 s (with 3 retries), avoiding constant `runc` healthcheck
+  CPU overhead on servers running multiple experiments. Redis containers
+  started with `--appendonly yes` also pass `--save ""` to disable redundant
+  RDB snapshots alongside AOF persistence.
+- The pull request template (`.github/PULL_REQUEST_TEMPLATE.md`) and the
+  `branch-review` and `release` skills now include a **Risks & benefits**
+  section with **Benefits**, **Risks / trade-offs**, and a one-line **Verdict**
+  so reviewers can weigh each PR at a glance. **Known limitations** now covers
+  only the gaps a PR leaves, with links to follow-up issues.
+- Gunicorn's `when_ready` hook now runs `gc.collect()` and `gc.freeze()` after
+  `gunicorn_when_ready` and before workers fork, keeping pre-fork imports in
+  Python's permanent generation so worker garbage collection (especially Python
+  3.14's incremental GC) does not dirty copy-on-write heap pages across every
+  web worker.
+- `/branch-review` rates a missing test medium only when no test exercises
+  the changed behavior, or when a likely regression with real consequences
+  would pass the tests. A test that could be stronger is low. In the
+  `branch-review-loop` skill, a commit that only adds or changes tests no
+  longer restarts the count of clean reviews; one made after both clean
+  reviews gets a review of that commit only.
+- `dallinger.waitForRealtimeSession` and `dallinger.joinRealtimeSession` also
+  find a session of the game type that has ended, for an hour after its
+  ending is saved, so a page reloaded or opened after its game ended gets the
+  saved ending instead of waiting forever. This includes a player added just
+  before the session ended and a player who finished early. Before, they
+  found only running sessions. A page that waits for a later session than
+  one it has played passes that session as `afterSession`, as the docs
+  already advised, or it now joins the ended session again.
+
+### Fixed
+
+- Declare `six` in `pyproject.toml` dependencies because `heroku3` imports it
+  without declaring it in its package metadata. Unconstrained installs broke on
+  import once `botocore>=1.45.0` allowed `python-dateutil>=4.0.0`, which
+  dropped its transitive `six` dependency.
+- A worker whose jobs fill its pool stays registered with RQ for as long as
+  those jobs may run. Before, its registration could lapse after the worker
+  TTL plus 60 seconds, so a long job's worker disappeared from RQ's list of
+  workers.
+- A real-time game's `handle_effect` can use savepoints
+  (`db.session.begin_nested()`). Before, closing one failed the session as
+  if the handler had committed. A handler that leaves a savepoint open now
+  fails the session, instead of its changes being lost or partly saved.
+- The development server starts its worker and clock with auto-reload off
+  (`FLASK_RUN_RELOAD=false` or `flask run --no-reload`). Before, it served
+  pages but never ran jobs, so, for example, the experiment never launched.
+- On a warm shutdown (one SIGTERM), a worker whose greenlet pool was full
+  exited without waiting for its running jobs, which were left unfinished.
+  It now waits for them, as it already did when the pool had room.
+- `dallinger develop debug` no longer pauses about once a second while its
+  reloader checks files for changes, and no longer pauses for each PostgreSQL
+  query. Either pause held back every real-time view the server relayed, so
+  a game that ticks reached its pages late and in bursts, and other players'
+  movement stalled or jumped. The reloader now scans in a thread of gevent's
+  thread pool, and the server makes `psycopg2` cooperative with gevent, as
+  gunicorn's workers already do.
+
+### Updated
+
+- Updated Python dependencies.
+
+## [v13.1.0](https://github.com/dallinger/dallinger/tree/v13.1.0) (2026-11-13)
+
+### Migration Notes
+
+PostgreSQL moves from 12 to 18. New docker-ssh servers, new Cloudflare apps
+and new local databases start on PostgreSQL 18 and require no action.
+[Moving to PostgreSQL 18](https://dallinger.readthedocs.io/latest/docker_support.html#moving-to-postgresql-18)
+in the Docker documentation gives the details.
+
+- **docker-ssh servers set up by Dallinger 13.0 or earlier** stay on
+  PostgreSQL 12, and deploys keep using it, until you run
+  `dallinger docker-ssh servers upgrade` with 13.1. That run stops every
+  classic app on the server while it copies the databases, so run it when
+  no app has participants. The upgrade normally runs without problems, but
+  as a precaution, export the data of apps you still need first, with
+  `dallinger docker-ssh export --app <app> --no-scrub --local`. The
+  upgrade asks before it stops any app and needs free disk space for about
+  twice the size of the databases. It also moves the shared Caddy and
+  Dozzle to their new versions. Once the apps work, remove the old volume
+  with `docker volume rm dallinger_dallinger_pg_data`; it holds only the
+  data from before the move.
+- **Every docker-ssh server on PostgreSQL 18**, new or moved: no one may
+  deploy to it with Dallinger 12 or earlier or run `servers upgrade` on it
+  with 13.0. Either can rewrite `~/dallinger/docker-compose.yml` so that it
+  starts PostgreSQL 12, which takes every classic app on the server offline
+  until `servers upgrade` is run again with 13.1. Deploying with 13.0 is
+  permitted. Notify everyone who deploys to the server.
+- **Cloudflare apps deployed by 13.0 or earlier** stay on PostgreSQL 12
+  when updated with `--update`. To move one, export its data with
+  `dallinger docker-ssh export --app <app> --no-scrub`, destroy it and
+  deploy it again under the same name with `--archive`.
+- **Local** `dallinger docker start-services` and `dallinger docker debug`
+  start with an empty PostgreSQL 18 database. The old PostgreSQL 12
+  volumes are kept, not copied.
+
+### Changed
+
+- PostgreSQL moves from version 12, which no longer gets security fixes, to
+  18 (`postgres:18-trixie`), in the shared server database, new Cloudflare
+  apps, `dallinger docker debug` and `dallinger docker start-services`.
+  PostgreSQL 18 can't open data written by 12, so each change uses a new
+  volume and keeps the old one's data:
+  - On a server set up by 13.0 or earlier, `dallinger docker-ssh servers
+    upgrade` copies the shared databases into the new volume
+    `dallinger_dallinger_pg18_data`, stopping the classic apps during the
+    copy after asking first (hibernating apps are started again
+    hibernated). Before it stops any app, it checks that the server has free
+    disk space for about twice the size of the databases. It goes back to PostgreSQL 12 if
+    anything fails before the copy is marked finished, just before the shared
+    services start on 18. After that, the copy is kept. It refuses to use a
+    copy that an interrupted run left unfinished, and a PostgreSQL 18 volume
+    that is not a finished copy; the error says how to decide which volume to
+    remove. The apps that an interrupted run stopped are started again by the
+    next run. Once the copy is finished, it renames `PG_VERSION` in the old
+    volume, so that a server compose file written back by an older Dallinger
+    (a deploy with Dallinger 12 or earlier, or `servers upgrade` from 13.0)
+    can't start PostgreSQL 12 on the data from before the copy. If that
+    rename fails, the next run renames it and says that anything written to
+    PostgreSQL 12 since the copy stays on the old volume. Once the apps work, remove the old
+    volume with `docker volume rm dallinger_dallinger_pg_data` on the server.
+    Deploys keep using the server's current Postgres until the upgrade.
+    The new
+    [Moving to PostgreSQL 18](https://dallinger.readthedocs.io/latest/docker_support.html#moving-to-postgresql-18)
+    section of the Docker documentation lists the steps.
+  - An existing Cloudflare app keeps the PostgreSQL version of its database
+    volume when updated with `--update`. To move it to 18, export its data,
+    destroy it and deploy it again with `--archive`.
+  - `dallinger docker start-services` replaces a `dallinger_postgres`
+    container that runs PostgreSQL 12 and starts with an empty database in
+    the new volume `dallinger_postgres18`. Remove the old data with
+    `docker volume rm dallinger_postgres` once you no longer need it.
+    Local `dallinger docker debug` databases also start empty.
+- docker-ssh runs Caddy 2.11.9 instead of 2.10.2, for the shared
+  classic-ingress server and each app's front door. 2.11 fixes several
+  security issues. It also refuses requests whose headers exceed 16 KiB
+  (`431`), drops request headers whose names contain `_` or `.`, and
+  aborts a request body upload or response download that makes no
+  progress for a minute; idle websockets and slow responses are not
+  affected. The image is now pinned by tag and digest in
+  `dallinger/docker/ssh_templates/Dockerfile.caddy`, like cloudflared, so
+  Dependabot opens pull requests for new Caddy releases. Apps move to
+  2.11.9 when next deployed with `--update`. The shared Caddy moves when
+  you run `dallinger docker-ssh servers upgrade`, which recreates it and so
+  briefly interrupts classic-ingress apps.
+- docker-ssh deploy and `destroy --remove-data` fix folder ownership and
+  delete root-owned data folders with the digest-pinned controller image
+  (`python:3.14-alpine`) instead of `alpine:3.20`, which no longer gets
+  updates. The server usually has the controller image already, so these
+  steps rarely pull anything.
+- docker-ssh apps now run PgBouncer 1.26.1 from `edoburu/pgbouncer`
+  instead of 1.24.1 from `bitnamilegacy/pgbouncer`, which Bitnami no
+  longer updates. 1.26 fixes several crash and denial-of-service bugs and,
+  in transaction pooling, keeps one request's `SET search_path` (on
+  PostgreSQL 18) or `SET default_transaction_read_only` (on PostgreSQL 14
+  and later) from reaching the next request on the same server
+  connection. PgBouncer now checks app logins with `scram-sha-256` instead
+  of `md5`, and the app's database user can no longer open PgBouncer's
+  admin console. The image is pinned by tag
+  and digest in `dallinger/docker/ssh_templates/Dockerfile.pgbouncer`, like
+  cloudflared, so Dependabot opens pull requests for new releases. Existing
+  apps switch when they are next deployed with `--update`.
+- The log viewer on classic-ingress docker-ssh servers is Dozzle 11.4.2,
+  pinned by tag and digest in
+  `dallinger/docker/ssh_templates/Dockerfile.dozzle` so Dependabot can open
+  pull requests for later releases. It was `amir20/dozzle:v10.0.2` in the
+  server Compose template, which Dependabot cannot read. Run
+  `dallinger docker-ssh servers upgrade` to pick up the new image. The same
+  username and password still work. Existing logins are signed out, and a
+  later recreate of the Dozzle container signs them out again, because
+  Dozzle 11 keeps its session secret in the container rather than next to
+  `dozzle-users.yml`. The log viewer account can only view and download logs;
+  `servers upgrade` adds that restriction to existing Dallinger-generated
+  accounts without changing their password. Shell access, container actions
+  and Dozzle's scheduled updates and cleanup are now switched off in the
+  Compose file, so the log viewer login cannot turn them on from Dozzle 11's
+  setup page.
+- The changelog check now skips Dependabot pull requests, which can't edit
+  `CHANGELOG.md`. The `/release` skill adds their entries under
+  **Updated** when a release is cut.
+
+### Fixed
+
+- `dallinger docker-ssh destroy` also removes the app's Docker build cache
+  from the server, which before stayed behind after the image was removed
+  (several GB for a few builds of a large experiment). Deploys and updates
+  that build on the server record the cache their builds create, in
+  `~/dallinger/<app>/build-cache-ids`, and destroy removes only that cache,
+  leaving other apps' caches alone. Cache that another app's image shares, or
+  that a running build uses, is listed in `~/dallinger/build-cache-leftovers`,
+  and a later destroy removes it once it is unused, so
+  `build-cache-leftovers` is now a reserved app name. The `docker/dockerfile`
+  frontend that the default Dockerfile pulls stays on the server. If a first deploy's
+  build fails, or the deploy fails after it, the deploy keeps the cache for a
+  retry and names the destroy command that removes it. Destroying such an
+  app removes that cache, then the folder if it holds only the files a
+  failed deploy leaves (`build-cache-ids`, `logs.jsonl` and an empty
+  `secrets/`); otherwise it leaves the folder and says so. A tunnel id
+  left in `secrets/` without its token now counts as deployed, so destroy
+  removes that Cloudflare tunnel and its DNS record. Apps deployed
+  before this change have no record, so their cache stays; the server's
+  `docker builder du` shows it.
+- A docker-ssh deploy that fails because Docker on the server can't find an
+  address range for a new network (`all predefined address pools have been
+  fully subnetted`, or on older Docker `could not find an available,
+  non-overlapping IPv4 address pool`) now explains the two causes, used-up
+  pools and ranges that overlap the server's routes, and how to fix them:
+  configure `default-address-pools` in `daemon.json` (with a complete example,
+  checks to run first and a warning that the Docker restart stops the
+  server's containers), and avoid `docker network prune`, which breaks
+  stopped apps. The new "Docker network address pools"
+  section of the Docker documentation describes the server setup.
+- `dallinger docker-ssh apps` and the other commands that list apps show a
+  running app whose name has capitals or dots (such as `My.App`) as
+  running, instead of inactive.
+- Only the highest `X.Y.Z` release tags the `latest` Docker images
+  (`ghcr.io/dallinger/dallinger:latest` and `dallinger-bot:latest`).
+  Before, every `v*` tag moved them, so a patch to an older release line
+  (such as 12.4.1 after 13.0.0) or a pre-release tag replaced `latest`
+  with an older or unfinished image.
+- The clock's "Session idle in transaction!" warning only reports sessions
+  in the experiment's own database. Before, on a shared PostgreSQL server
+  (such as parallel local runs or tests), it also reported other databases'
+  transactions. The warning now fires when a session has been idle for over
+  1 second and shows the real `idle_time` alongside the `transaction_age`;
+  before, it labelled the transaction's age as `idle_time`.
+
+### Updated
+
+- Updated Python dependencies (regenerated `requirements.txt`,
+  `dev-requirements.txt`, and `constraints.txt`). Runtime updates include
+  gunicorn 27.0.0, croniter 7.0.0, boto3/botocore 1.44.1, faker 40.54.0,
+  soupsieve 4.1 and uv 0.13.8.
+
+## [v13.0.0](https://github.com/dallinger/dallinger/tree/v13.0.0) (2026-11-07)
+
+### Breaking Changes
+
+Each item is described in full under the sections below.
+
+- `POST /launch` now requires the dashboard login (HTTP Basic
+  authentication). Dallinger's own commands send it for you. Scripts that
+  POST `/launch` themselves must add it, e.g.
+  `curl -u "admin:<password>" -X POST <app URL>/launch`, and code that
+  called the `launch` view directly should call `launch_experiment()`.
+- WebSocket connections are checked. A `/chat` connection that names a
+  participant must pass `Experiment.accept_websocket_connection`, and a URL
+  naming `participant_id=undefined` is refused. Clients can no longer
+  subscribe to Dallinger's own channels (`dallinger_control`,
+  `dallinger_direct`, `dallinger_realtime_session`, `dallinger_time`). The
+  `/chat` `tolerance` parameter is ignored.
+- Participant routes refuse requests that don't match the participant:
+  `/prolific-submission-listener` answers 403 when the `assignmentId` isn't
+  theirs, and a signup that reuses a working participant's `assignment_id`
+  with a different `worker_id` answers 403. The `/notifications` and
+  `/mturk-sns-listener` routes are removed.
+- Dallinger now needs Redis 7.0 or later and RQ 3 (`rq>=3,<4`).
+  Experiments whose `constraints.txt` pins RQ 2 must regenerate it with
+  `dallinger constraints generate`. `init_db(drop_all=True)` now needs
+  Redis.
+- Experiment pages and the dashboard use Bootstrap 5.3.8 and jQuery 4.0.0.
+  Templates that link `scripts/jquery-3.7.1.min.js` must link
+  `scripts/jquery-4.0.0.min.js`. Experiment JavaScript that uses APIs
+  jQuery 4 removed (such as `$.trim`), or Bootstrap 3/4 markup such as
+  `col-xs-N`, must be updated. `css/dallinger.css` no longer sets the page
+  font.
+- docker-ssh deploys need an experiment image built with this Dallinger
+  (they check `/health`, and the web image needs `curl`); rebuild older
+  images. Classic-ingress servers set up by an older Dallinger may need
+  `dallinger docker-ssh servers upgrade`, after which older Dallinger
+  versions can no longer deploy to them. `docker-ssh destroy` keeps an
+  app's data unless you choose to delete it; scripts that destroy without a
+  terminal must pass `--remove-data --yes` to delete it.
+- Paramiko 5: docker-ssh and EC2 commands that use an RSA key, or reach a
+  server with an RSA host key, need OpenSSH 7.2 or newer on the server, and
+  DSA `server_pem` keys no longer work.
+- Command-line output changed. Messages from
+  `dallinger.command_line.utils.log()` and `error()` no longer start with
+  `❯❯ `, `Close recruitment.` is now `Recruitment closed.`, local-server
+  messages say "local server" instead of "local Heroku", and the HotAir
+  launch message is just the recruitment link. Update scripts that match
+  the old text.
+- Local debugging runs the Procfile with honcho instead of `heroku local`.
+  The wrapper class is now `LocalProcfileWrapper` (`HerokuLocalWrapper`
+  remains as an alias), and its `shell_command` is a sequence of arguments
+  instead of a string.
+- Python API changes: `Configuration.data` is a read-only tuple (use
+  `extend()`, `set()` or `override()`); `get_docker_compose_yml` no longer
+  takes `postgresql_password` or `executor`; overrides of
+  `Experiment.table_search_panes` must return HTML-escaped labels; and the
+  internal helpers `dallinger.command_line.docker.add_image_name`,
+  `filter_zone_ids`, `get_domain` and `get_subdomain` (in
+  `dallinger.command_line.lib.ec2`) and `main()` in
+  `dallinger.heroku.rq_gevent_worker` are removed.
+- Experiment code must not call `dallinger.data.export()` or `ingest_zip()`
+  from inside a web handler or RQ job, because those processes now apply
+  psycogreen. The `lock_table_when_creating_participant` setting is
+  ignored.
+
+### Added
+
+- `dallinger.command_line.develop.run_debug` runs `dallinger develop debug`
+  from Python. Its `ready_rows` are shown at the end of the `Ready.` block,
+  so tools built on Dallinger, such as PsyNet, can add their own lines
+  without replacing the launch job.
+- `Experiment.check_recruiter_exit(participant)` lets an experiment refuse a
+  `/recruiter-exit` request, for example when its `unique_id` parameter
+  doesn't match the participant, by returning a response to send instead of
+  the exit page. The default returns `None`, which shows the exit page.
+- `Experiment.check_worker_status(participant)` does the same for
+  `/worker_complete`, `/worker_failed` and `/handle-error`: returning a
+  response refuses the request without recording the participant's status.
+  `/handle-error` instead saves the error report and shows its usual
+  confirmation page, but doesn't complete the participant. The default
+  returns `None`. `dallinger.submitAssignment()`,
+  `dallinger.error()`, the error page's form and Dallinger's bots now send
+  the participant's `unique_id` to these routes, so an experiment can
+  require it.
+- `dallinger docker-ssh destroy` now makes you choose what happens to the
+  experiment's data: its database (with its Postgres user for classic
+  ingress), its Redis volume and its data folder `~/dallinger-data/<app>`.
+  It lists the data it finds, with sizes where it can measure them, and asks
+  whether to delete it before tearing anything down. `--remove-data` deletes
+  it (after confirmation, or straight away with `--yes`) and `--keep-data`
+  keeps it; in non-interactive sessions destroy keeps the data unless given
+  `--remove-data --yes`, and `--remove-data` without `--yes` is an error.
+  Destroying an app that isn't deployed still exits with an error unless
+  `--remove-data` is given, even when it lists leftover data. Kept data is
+  listed after destroy with the command that deletes it; tools that wrap
+  destroy can name their own command with the hidden `--delete-data-command`
+  option. `--remove-data`
+  also cleans up the data of an app that has already been destroyed, and
+  exits successfully with "Nothing left to delete" when nothing is left. Data
+  that destroy can't check, for example because the shared Postgres doesn't
+  answer within 30 seconds, is listed as such, and `--remove-data` then exits
+  with an error so it can be run again; for a Cloudflare app, which doesn't
+  use the shared Postgres, a failed check there only prints a note. Data is
+  not deleted while the app's containers run, and a symlinked data folder is
+  only unlinked. If `docker compose down` fails, destroy now stops and leaves
+  the app's files in place instead of removing them around running
+  containers.
+- Added `dallinger.command_line.docker_ssh.check_deploy_credentials(server,
+  ingress, config_options)`, which runs the docker-ssh deploy's Cloudflare
+  API token check on its own and returns the token. Tools that wrap
+  `docker-ssh deploy`, such as PsyNet, can call it before their own
+  preparation so a missing token stops them before they change anything.
+  Dallinger reads each Keychain item at most once per process, so such a
+  check followed by the deploy doesn't ask the Keychain twice.
+- Added the `cloudflare_keychain_service` config key, which names the macOS
+  Keychain item holding the Cloudflare API token for docker-ssh Cloudflare
+  deploys. It defaults to `dallinger-cloudflare-api-token`, so teams that
+  already store the token under another name don't have to copy it. A
+  configured item is found whatever Keychain account it was saved under,
+  and Keychain errors name the item.
+- Worker processes that hang during start-up now exit after
+  `worker_startup_timeout` seconds (default 120; 0 disables) if they
+  haven't registered with the job queue, printing what each greenlet was
+  doing, so Heroku or Docker restarts them instead of leaving them idle.
+- `Experiment.publish_to_participants(payload, participant_ids, scope=None)`
+  sends a payload to the WebSocket connections of specific participants, across
+  gunicorn workers, instead of giving each participant a channel of their own.
+  Any connection which supplied a `participant_id` can be addressed, on `/chat`
+  or `/experiment-socket`, and every connection a participant holds receives a
+  copy. The payload arrives on the client prefixed with the reserved
+  `dallinger_direct` channel name. An optional `scope` limits delivery to those
+  connections which supplied the same scope value, allowing an experiment to
+  reach the page a participant is on rather than a tab left open on an earlier
+  one. A protocol-level redis error ends a channel's listener, but the one
+  that relays directed sends between web processes starts over on a new redis
+  connection instead.
+- A new `/experiment-socket` route hands each inbound frame to the experiment's new
+  `handle_websocket_message` method on the web process that owns the socket,
+  instead of publishing it to redis for a worker to pick up later. The default
+  implementation reproduces the asynchronous behavior of `/chat`, so opening
+  one without overriding the hook changes nothing. Dallinger removes the
+  database session after every frame: handlers get a fresh identity map, hold no
+  transaction open between frames, and commit their own writes. The frame does
+  not reach the channel, so a handler that also wants subscribers to see it
+  calls `publish_to_subscribers` itself, naming a channel the experiment does
+  not subscribe to. A experiment socket must name a participant that exists, or the
+  server closes it with code `1008`. An optional `scope` parameter is passed to
+  the hook without being interpreted.
+  One experiment instance is built per web process and shared by that
+  process's experiment sockets, matching how the launched experiment is already held
+  for the lifetime of the process that served `/launch`.
+- `/chat` control-channel events now report a connection's `scope`, the
+  `channel` parameter is optional rather than building a channel redis refuses
+  to subscribe to, and a binary frame closes the connection with code `1003`
+  instead of raising out of the receive loop.
+- `dallinger.stopReconnectingIfRefused(socket, callback)` stops a
+  `ReconnectingWebSocket` retrying a connection the server closed with code
+  `1008`, which the library otherwise reports only on its `connecting` event
+  and retries forever. The socket is left in the `CLOSED` state rather than
+  reporting `CONNECTING` indefinitely.
+- `dallinger.openChatSocket(options)` and `dallinger.openExperimentSocket(options)`
+  open a WebSocket connection to `/chat` or `/experiment-socket`, identified
+  from `dallinger.identity`, and return a `dallinger.Socket`. Its
+  `send(channel, payload)` encodes the payload as JSON, and holds a message sent
+  while the connection is down until it reopens, where
+  `ReconnectingWebSocket.send` throws. `onBroadcast` and `onDirect` callbacks
+  receive the parsed payloads of the subscribed channel and of directed
+  messages, and `onOpen` callbacks run on every open, including reconnects. A
+  refused connection is not retried, and `close()` returns a `Deferred` that
+  resolves once the connection has closed. Each connection sends
+  `dallinger.pageScope`, generated once per page load, as its `scope` unless it
+  is given another. `dallinger.waitForQuorum` and the `chatroom_ws` demo use
+  them.
+- A `partner_echo` demo pairs two participants, each on an
+  `/experiment-socket` connection, and delivers each one's messages to the other
+  with `publish_to_participants`.
+- Added a `jquery` block inside the `libs` block of `base/layout.html`.
+  Templates that already load jQuery in `<head>` can override it with an
+  empty block instead of loading jQuery a second time, which replaced the
+  first copy and dropped the jQuery plugins registered on it.
+- Added a Cursor `/release` command and release skill for cutting
+  Dallinger releases to PyPI and ghcr.
+- Added `dallinger.command_line.develop.echo_ready(details, after=())` and
+  `launch_message_rows(recruitment_msg)`, so that tools that replace the
+  development server's launch job, such as PsyNet, can print the same
+  `Ready.` block: `details` (before the `Full log` line) and `after` are
+  sequences of `(label, value)` pairs, and `launch_message_rows()` turns a
+  `/launch` recruitment message into such pairs.
+- Added `--no-browsers` to `dallinger develop debug`, which skips opening the
+  dashboard and participant pages in browsers. Their links are in the
+  `Ready.` block either way.
+- docker-ssh apps can hibernate automatically after a quiet period when
+  ``docker_ssh_idle_hibernate`` is set (``docker_ssh_idle_hibernate_minutes``,
+  default 60). ``/health`` probes do not count as traffic. With idle sleep
+  on, pages ping ``POST /presence`` while someone is using them (recent
+  interaction, audible media, or ``dallingerPresence.setWaiting``), so an
+  app never sleeps under a participant but an abandoned tab stops pinging.
+  Dallinger's quorum waiting room counts as waiting, and a WebSocket
+  reconnect does not wake a sleeping app.
+  Non-page requests to a sleeping app get HTTP 503 with ``Retry-After`` and
+  a JSON status, after the controller reads the whole request body, so
+  clients can resend them safely.
+  Idle sleep is not for experiments that recruit throughout their lifetime.
+  As a backstop, the app stays awake while ``auto_recruit`` is on or any
+  participant is still working; experiments can add conditions by
+  overriding ``Experiment.reason_to_stay_awake``.
+- ``dallinger docker-ssh hibernate`` and ``awaken`` stop and restart an
+  app's expensive services behind a new per-app front door and controller.
+  A visitor to a hibernating app gets a wait page and wakes it; other
+  requests get HTTP 503. ``apps`` reports ``hibernating`` or ``waking``,
+  ``export`` wakes the app first, and ``--update`` wakes a hibernating app.
+  ``/health`` reports the sleep state without waking the app. Cloudflare
+  tunnels now reach the app through the front door, and for classic apps
+  ``<app>_web`` on the shared network now names the front door; web and
+  workers also wait for pgbouncer's health check. Waking treats an older
+  experiment image without ``/health`` as ready once web answers. Deploy
+  also chowns the front door's state directory. Hibernation gives
+  PostgreSQL 60 seconds to stop and other containers 30.
+- docker-ssh disk cleanup prunes only stopped containers outside Compose
+  projects, and the host Caddy image is pinned to ``caddy:2.10.2``.
+- docker-ssh experiment containers built from now on run as the SSH user
+  instead of root; images built earlier keep running as root until rebuilt.
+  Every directory under ``/experiment`` is writable in the image, so the app
+  can create files anywhere in its tree, and deploy chowns the app's data
+  directory and writable bind mounts under ``$HOME``. Files shipped in the
+  image cannot be edited in place, and paths outside ``/experiment`` stay
+  read-only for the app.
+- docker-ssh keeps each app's database password in a private
+  ``~/dallinger/<app>/.env`` instead of its ``docker-compose.yml``, and makes
+  both files private (mode 0600). ``--update`` keeps the database password
+  and the Flask secret key, so participants' sessions survive an update.
+  ``get_docker_compose_yml`` no longer takes ``postgresql_password``.
+- docker-ssh writes a non-secret ``~/dallinger/<app>/deployment.json`` on
+  deploy and ``apps`` shows the recorded ingress and origin.
+  New ``docker_ssh_monitoring_kind`` and ``docker_ssh_monitoring_path``
+  config keys set the manifest's monitoring fields. ``servers add`` now
+  refuses host record fields whose names look like tokens or passwords.
+  The experiment server has a stock ``GET /health``, the manifest's default
+  monitoring path.
+- docker-ssh can deploy with ``--ingress cloudflare``. Each app gets an
+  isolated Postgres and a Cloudflare tunnel that proxies to the web service.
+  Cloudflare account and zone come from the new ``cloudflare_account_id``,
+  ``cloudflare_zone_id`` and ``cloudflare_dns_zone`` config keys, and
+  ``servers add --default-ingress`` sets a server's default. A fresh deploy
+  refuses an app name whose tunnel already exists. Destroy stops the
+  connector before deleting the DNS record and tunnel, and can be re-run if
+  that cleanup fails. A deploy that cannot record a new tunnel on the
+  server deletes it again. ``get_docker_compose_yml`` no longer takes
+  ``executor``.
+- Set ``DALLINGER_SOURCE`` to a Dallinger checkout to bake that tree into a
+  docker-ssh experiment image even when ``DALLINGER_NO_EGG_BUILD`` is set.
+  A custom experiment Dockerfile gets a final step that installs that wheel.
+  Dallinger pins given as Git URLs are replaced by the local wheel as well
+  (extras such as ``[docker]`` are dropped from the rewritten line).
+- Added Docker-first parallelism settings: ``web_processes`` (number of
+  gunicorn web processes, given as a number or ``auto``, the default),
+  ``worker_processes`` (number of worker containers in ``dallinger docker``
+  and Docker SSH deployments, default ``1``) and
+  ``worker_greenlets_per_process`` (tasks each worker process runs at once,
+  on Heroku and Docker, default ``20``). For CPU-heavy tasks, set
+  ``worker_greenlets_per_process = 1`` and add worker processes. Each
+  worker's Redis connection pool grows with its greenlets, so values above
+  40 don't wait for connections. Heroku still sizes worker dynos with
+  ``num_dynos_worker``. Docker deployments used to read ``num_dynos_worker``
+  too; if only ``num_dynos_worker`` is set, they still use it, with a
+  ``FutureWarning`` asking for ``worker_processes``.
+- A real-time engine for live multiplayer games (#9974). An experiment
+  subclasses `RealtimeGame` to write a game type, lists its game types in
+  `Experiment.realtime_games`, and starts a session with
+  `create_realtime_session`, then finds a player's sessions and their outcomes
+  with `realtime_sessions_for(participant, game_type)`, or reads one session's
+  outcome with `realtime_result(session_id)`. A session starts once the
+  transaction that created it commits. Runner processes play the sessions,
+  keeping the game state in Redis.
+  Each worker process of an experiment with game types
+  starts one with the new `dallinger_realtime` command, and starts another
+  whenever it exits. Each session's messages, clock measurements, effects,
+  checkpoints and ending are saved in the new `realtime_session` and
+  `realtime_event` tables, which exports include. Several runners can share
+  an experiment's sessions, and a session carries on from its last save if its
+  runner dies. A page joins a session by opening its websocket with the
+  session's id as a `session` query parameter, on `/chat` or
+  `/experiment-socket`, and sends its moves on the game type's channel, within
+  a per-socket rate limit the game type sets. `dallinger verify` and deploys
+  check an experiment's game types. Dallinger now needs Redis 7.0 or
+  later. `RealtimeGame`, `Reject` and the session functions import from
+  `dallinger.realtime`, and the new "Real-Time Games" docs page describes the
+  engine. The experiment isn't complete while any of its sessions is
+  running, so a `HighPerformanceBotBase` bot that a game type plays for can
+  sign off once it has joined.
+- JavaScript helpers for real-time game pages, in the new
+  `dallinger-realtime.js`, which the base layout loads after `dallinger2.js`
+  when an experiment has game types.
+  `dallinger.waitForRealtimeSession(gameChannel)` resolves with the id of the
+  participant's session of a game type once the experiment starts it, or at
+  once if one is running, waiting on an `/experiment-socket` connection with
+  the new `wait_for_game` query parameter.
+  `dallinger.joinRealtimeSession(gameChannel)` waits the same way, then joins
+  the session and resolves with its socket. Both take an `afterSession`
+  option, so that only a session newer than one the page already has counts,
+  and a `scope` option for the page load.
+  `openExperimentSocket` and `openChatSocket` take `session` and
+  `gameChannel` options to join a session. Such a socket's `send` numbers the
+  messages it sends on the game channel, and `onView`, `onRejected`,
+  `onEnded`, `onResultSaved` and `resultSaved()` report the game's views,
+  rejections and ending. The socket measures the server's clock for
+  `sessionTime()` and `serverTime(browserTime)`, which converts times from
+  `dallinger.browserTime()`, and `onClock` reports each measurement.
+  The `predict` and `interpolate` options add `predictedView()`, which shows
+  the player's own moves at once, and `interpolatedView()`, which moves the
+  other players smoothly between tick views. The "Real-Time Games" docs page
+  describes a game's page.
+- A `bargaining` demo, a real-time game in which a buyer and a seller, each
+  knowing only their own value, bargain over a price against a clock that
+  starts once both players are there. Each player's bonus is paid from the
+  saved outcomes, and participants recruited as `HighPerformanceBotBase` bots
+  are played by the game type's `bot` method. The `rounds` setting has a pair
+  play several rounds, each started from an effect when the last one ends,
+  and `chat` lets the pair talk on `/chat`, with the experiment saving each
+  message as an `Info`. Its README walks through building the game.
+- A `coins` demo, a real-time game in which two to four players move around
+  an arena collecting coins. Its page uses prediction for the player's own
+  moves and interpolation for the other players, and the game type caps how
+  fast a page can move its player. Settings turn on stealing and bouncing
+  between players and set the bots' speed and the bonus per coin, and the
+  instructions describe them. Each steal and bounce is saved as
+  an effect and an `Info`, and only the moves that collect a coin or touch
+  another player are saved. Its README walks through building the game.
+- `Experiment.accept_websocket_connection(participant_id, scope)` lets an
+  experiment refuse an `/experiment-socket` connection, or a `/chat` one that
+  names a participant, when it opens. A falsy
+  return closes the socket with code `1008`, and Dallinger's client helpers
+  stop reconnecting.
+- `db.run_after_commit` runs a function once the outermost transaction
+  commits, and never if the transaction, or the savepoint it was added in,
+  rolls back. Its optional `description` names the function in the warning
+  logged when the transaction ends without a commit.
+- The `DALLINGER_BASE_IMAGE_TAG` environment variable chooses the tag of the
+  `ghcr.io/dallinger/dallinger` base image that experiment images without
+  their own `Dockerfile` are built on, instead of the Dallinger version they
+  pin. The docker-ssh smoke tests set it to `latest`, so they pass on a
+  release branch before that version's image is published.
+
+### Changed
+
+- A `/chat` connection that names a participant goes through the same check
+  as an `/experiment-socket` one: the participant must exist and
+  `Experiment.accept_websocket_connection` must accept it. It used to be sent
+  any participant's directed messages, and join their real-time sessions,
+  just by naming them. A `/chat` connection without a participant is still
+  unchecked, and still subscribes and receives broadcasts, but its
+  `dallinger_control` events no longer report the `worker_id` from its URL,
+  which nothing checks. The waiting room's
+  socket (`dallinger.waitForQuorum`) now names no participant, so an
+  experiment whose check requires a token still lets participants out of the
+  waiting room; its `dallinger_control` events no longer identify the
+  participant. Code that builds a `/chat` URL by hand should leave out
+  `participant_id` when the page doesn't know it, since a URL naming
+  `undefined` is now refused, and wrap the socket in
+  `dallinger.stopReconnectingIfRefused` so a refusal isn't retried forever.
+- `/prolific-submission-listener` refuses, with a 403, a request whose
+  `assignmentId` isn't the participant's, and calls
+  `Experiment.check_worker_status`, so an experiment can also require the
+  `unique_id`, which Dallinger's Prolific exit page now sends. It used to mark
+  any `participantId` submitted, which approves and pays them. A
+  `participantId` that isn't an integer also gets the 403, rather than a 500.
+- A signup that reuses a working participant's `assignment_id` with a
+  different `worker_id` is refused with a 403. It used to replace and fail
+  the working participant. The same worker signing up again with
+  `allow_repeat_worker_ids` still replaces their earlier row.
+- Dallinger's Docker images (`dallinger` and `dallinger-bot`) are now based
+  on Debian 13 (Trixie) instead of Debian 12 (Bookworm). The `python3`
+  command in the image is still Python 3.14. Library packages that Debian
+  renamed for 64-bit time, such as `libasound2`, still install under the
+  old name: the new package (`libasound2t64`) provides it.
 - Dallinger's JavaScript tooling now targets Node.js 22 LTS instead of
   Node 20, which reached end of life in April 2026. Contributors building
   the documentation or running the JavaScript tests need Node 22.15 or
@@ -28,7 +700,6 @@
   destroying nothing, unless the server has or can pull that image (with
   `--local_build`, unless the image is confirmed on the registry and the
   server pulls it), and removing those apps keeps that image.
-- Removed the internal helper `dallinger.command_line.docker.add_image_name`.
 - With `docker_image_base_name` unset, `dallinger docker build` now names
   the image after the experiment directory (`My Study` becomes `my-study`)
   instead of failing with a `KeyError`.
@@ -38,9 +709,10 @@
   `scripts/update_experiments_constraints.py` now takes the Python version
   from the root `Dockerfile` instead of from the interpreter that runs it,
   so the demos follow future Docker image upgrades automatically.
-- Cloudflare Tunnel deployments now use cloudflared 2026.10.4, including the
-  eMudhra certificate-compromise mitigation. Existing connectors require a
-  separate image update and restart.
+- Cloudflare Tunnel deployments now use cloudflared 2026.10.7, including the
+  eMudhra certificate-compromise mitigation and a fix for the HTTP/2
+  concurrent-stream limit, which Go 1.27 had broken. Existing connectors
+  require a separate image update and restart.
 - Dependabot now opens pull requests for new cloudflared releases. The
   docker-ssh Cloudflare Tunnel image is pinned by tag and digest in
   `dallinger/docker/ssh_templates/Dockerfile.cloudflared`, like the
@@ -229,353 +901,49 @@
   so Flask (deployed), werkzeug's debugger (`dallinger develop debug`), RQ or
   APScheduler reports the error with its traceback. This applies to deployed
   experiments too.
-
-### Added
-
-- `Experiment.check_recruiter_exit(participant)` lets an experiment refuse a
-  `/recruiter-exit` request, for example when its `unique_id` parameter
-  doesn't match the participant, by returning a response to send instead of
-  the exit page. The default returns `None`, which shows the exit page.
-- `dallinger docker-ssh destroy` now makes you choose what happens to the
-  experiment's data: its database (with its Postgres user for classic
-  ingress), its Redis volume and its data folder `~/dallinger-data/<app>`.
-  It lists the data it finds, with sizes where it can measure them, and asks
-  whether to delete it before tearing anything down. `--remove-data` deletes
-  it (after confirmation, or straight away with `--yes`) and `--keep-data`
-  keeps it; in non-interactive sessions destroy keeps the data unless given
-  `--remove-data --yes`, and `--remove-data` without `--yes` is an error.
-  Destroying an app that isn't deployed still exits with an error unless
-  `--remove-data` is given, even when it lists leftover data. Kept data is
-  listed after destroy with the command that deletes it; tools that wrap
-  destroy can name their own command with the hidden `--delete-data-command`
-  option. `--remove-data`
-  also cleans up the data of an app that has already been destroyed, and
-  exits successfully with "Nothing left to delete" when nothing is left. Data
-  that destroy can't check, for example because the shared Postgres doesn't
-  answer within 30 seconds, is listed as such, and `--remove-data` then exits
-  with an error so it can be run again; for a Cloudflare app, which doesn't
-  use the shared Postgres, a failed check there only prints a note. Data is
-  not deleted while the app's containers run, and a symlinked data folder is
-  only unlinked. If `docker compose down` fails, destroy now stops and leaves
-  the app's files in place instead of removing them around running
-  containers.
-- Added `dallinger.command_line.docker_ssh.check_deploy_credentials(server,
-  ingress, config_options)`, which runs the docker-ssh deploy's Cloudflare
-  API token check on its own and returns the token. Tools that wrap
-  `docker-ssh deploy`, such as PsyNet, can call it before their own
-  preparation so a missing token stops them before they change anything.
-  Dallinger reads each Keychain item at most once per process, so such a
-  check followed by the deploy doesn't ask the Keychain twice.
-- Added the `cloudflare_keychain_service` config key, which names the macOS
-  Keychain item holding the Cloudflare API token for docker-ssh Cloudflare
-  deploys. It defaults to `dallinger-cloudflare-api-token`, so teams that
-  already store the token under another name don't have to copy it. A
-  configured item is found whatever Keychain account it was saved under,
-  and Keychain errors name the item.
-- Worker processes that hang during start-up now exit after
-  `worker_startup_timeout` seconds (default 120; 0 disables) if they
-  haven't registered with the job queue, printing what each greenlet was
-  doing, so Heroku or Docker restarts them instead of leaving them idle.
-
-- `Experiment.publish_to_participants(payload, participant_ids, scope=None)`
-  sends a payload to the WebSocket connections of specific participants, across
-  gunicorn workers, instead of giving each participant a channel of their own.
-  Any connection which supplied a `participant_id` can be addressed, on `/chat`
-  or `/experiment-socket`, and every connection a participant holds receives a
-  copy. The payload arrives on the client prefixed with the reserved
-  `dallinger_direct` channel name. An optional `scope` limits delivery to those
-  connections which supplied the same scope value, allowing an experiment to
-  reach the page a participant is on rather than a tab left open on an earlier
-  one. A protocol-level redis error ends a channel's listener, but the one
-  that relays directed sends between web processes starts over on a new redis
-  connection instead.
-
-- A new `/experiment-socket` route hands each inbound frame to the experiment's new
-  `handle_websocket_message` method on the web process that owns the socket,
-  instead of publishing it to redis for a worker to pick up later. The default
-  implementation reproduces the asynchronous behavior of `/chat`, so opening
-  one without overriding the hook changes nothing. Dallinger removes the
-  database session after every frame: handlers get a fresh identity map, hold no
-  transaction open between frames, and commit their own writes. The frame does
-  not reach the channel, so a handler that also wants subscribers to see it
-  calls `publish_to_subscribers` itself, naming a channel the experiment does
-  not subscribe to. A experiment socket must name a participant that exists, or the
-  server closes it with code `1008`. An optional `scope` parameter is passed to
-  the hook without being interpreted.
-  One experiment instance is built per web process and shared by that
-  process's experiment sockets, matching how the launched experiment is already held
-  for the lifetime of the process that served `/launch`.
-
-- `/chat` control-channel events now report a connection's `scope`, the
-  `channel` parameter is optional rather than building a channel redis refuses
-  to subscribe to, and a binary frame closes the connection with code `1003`
-  instead of raising out of the receive loop.
-
-- `dallinger.stopReconnectingIfRefused(socket, callback)` stops a
-  `ReconnectingWebSocket` retrying a connection the server closed with code
-  `1008`, which the library otherwise reports only on its `connecting` event
-  and retries forever. The socket is left in the `CLOSED` state rather than
-  reporting `CONNECTING` indefinitely.
-
-- `dallinger.openChatSocket(options)` and `dallinger.openExperimentSocket(options)`
-  open a WebSocket connection to `/chat` or `/experiment-socket`, identified
-  from `dallinger.identity`, and return a `dallinger.Socket`. Its
-  `send(channel, payload)` encodes the payload as JSON, and holds a message sent
-  while the connection is down until it reopens, where
-  `ReconnectingWebSocket.send` throws. `onBroadcast` and `onDirect` callbacks
-  receive the parsed payloads of the subscribed channel and of directed
-  messages, and `onOpen` callbacks run on every open, including reconnects. A
-  refused connection is not retried, and `close()` returns a `Deferred` that
-  resolves once the connection has closed. Each connection sends
-  `dallinger.pageScope`, generated once per page load, as its `scope` unless it
-  is given another. `dallinger.waitForQuorum` and the `chatroom_ws` demo use
-  them.
-
-- A `partner_echo` demo pairs two participants, each on an
-  `/experiment-socket` connection, and delivers each one's messages to the other
-  with `publish_to_participants`.
-
-- Added the version 1 nested ``[exclude]`` table on ``deploy.toml``
-  (``paths``, ``names``, ``suffixes``) plus the deterministic
-  experiment-root deployment plan model, with development bulk directory
-  links and ordinary copied materialization for remote staging. Starter
-  ``dallinger deployment-files init`` writes root-relative prefixes in
-  ``paths``, nested junk names such as ``__pycache__`` in ``names``, and
-  ``.db`` / ``.dmg`` in ``suffixes``.
-- Added `dallinger deployment-files list` and `init` for inspecting and creating
-  starter policies.
-- Added opt-in `deploy.toml` experiment-file membership to verification,
-  development staging, copied Docker/classic staging, and Heroku assembly
-  through `ExperimentFileSource`. Experiments without a policy retain legacy
-  selection and Git staging behavior as a compatibility fallback while
-  PsyNet trials `deploy.toml`; Git-based membership may later be
-  deprecated (warning, then removal). Git remains for provenance. Plan
-  traversal uses ordinary POSIX `lstat`/`scandir` containment (rejecting
-  symlinks and special files).
-- Added a `jquery` block inside the `libs` block of `base/layout.html`.
-  Templates that already load jQuery in `<head>` can override it with an
-  empty block instead of loading jQuery a second time, which replaced the
-  first copy and dropped the jQuery plugins registered on it.
-- Added a Cursor `/release` command and release skill for cutting
-  Dallinger releases to PyPI and ghcr.
-- Added `dallinger.command_line.develop.echo_ready(details, after=())` and
-  `launch_message_rows(recruitment_msg)`, so that tools that replace the
-  development server's launch job, such as PsyNet, can print the same
-  `Ready.` block: `details` (before the `Full log` line) and `after` are
-  sequences of `(label, value)` pairs, and `launch_message_rows()` turns a
-  `/launch` recruitment message into such pairs.
-- Added `--no-browsers` to `dallinger develop debug`, which skips opening the
-  dashboard and participant pages in browsers. Their links are in the
-  `Ready.` block either way.
-- docker-ssh apps can hibernate automatically after a quiet period when
-  ``docker_ssh_idle_hibernate`` is set (``docker_ssh_idle_hibernate_minutes``,
-  default 60). ``/health`` probes do not count as traffic. With idle sleep
-  on, pages ping ``POST /presence`` while someone is using them (recent
-  interaction, audible media, or ``dallingerPresence.setWaiting``), so an
-  app never sleeps under a participant but an abandoned tab stops pinging.
-  Dallinger's quorum waiting room counts as waiting, and a WebSocket
-  reconnect does not wake a sleeping app.
-  Non-page requests to a sleeping app get HTTP 503 with ``Retry-After`` and
-  a JSON status, after the controller reads the whole request body, so
-  clients can resend them safely.
-  Idle sleep is not for experiments that recruit throughout their lifetime.
-  As a backstop, the app stays awake while ``auto_recruit`` is on or any
-  participant is still working; experiments can add conditions by
-  overriding ``Experiment.reason_to_stay_awake``.
-- ``dallinger docker-ssh hibernate`` and ``awaken`` stop and restart an
-  app's expensive services behind a new per-app front door and controller.
-  A visitor to a hibernating app gets a wait page and wakes it; other
-  requests get HTTP 503. ``apps`` reports ``hibernating`` or ``waking``,
-  ``export`` wakes the app first, and ``--update`` wakes a hibernating app.
-  ``/health`` reports the sleep state without waking the app. Cloudflare
-  tunnels now reach the app through the front door, and for classic apps
-  ``<app>_web`` on the shared network now names the front door; web and
-  workers also wait for pgbouncer's health check. Waking treats an older
-  experiment image without ``/health`` as ready once web answers. Deploy
-  also chowns the front door's state directory. Hibernation gives
-  PostgreSQL 60 seconds to stop and other containers 30.
-- docker-ssh disk cleanup prunes only stopped containers outside Compose
-  projects, and the host Caddy image is pinned to ``caddy:2.10.2``.
-- docker-ssh experiment containers built from now on run as the SSH user
-  instead of root; images built earlier keep running as root until rebuilt.
-  Every directory under ``/experiment`` is writable in the image, so the app
-  can create files anywhere in its tree, and deploy chowns the app's data
-  directory and writable bind mounts under ``$HOME``. Files shipped in the
-  image cannot be edited in place, and paths outside ``/experiment`` stay
-  read-only for the app.
-- docker-ssh keeps each app's database password in a private
-  ``~/dallinger/<app>/.env`` instead of its ``docker-compose.yml``, and makes
-  both files private (mode 0600). ``--update`` keeps the database password
-  and the Flask secret key, so participants' sessions survive an update.
-  ``get_docker_compose_yml`` no longer takes ``postgresql_password``.
-- docker-ssh writes a non-secret ``~/dallinger/<app>/deployment.json`` on
-  deploy and ``apps`` shows the recorded ingress and origin.
-  New ``docker_ssh_monitoring_kind`` and ``docker_ssh_monitoring_path``
-  config keys set the manifest's monitoring fields. ``servers add`` now
-  refuses host record fields whose names look like tokens or passwords.
-  The experiment server has a stock ``GET /health``, the manifest's default
-  monitoring path.
-- docker-ssh can deploy with ``--ingress cloudflare``. Each app gets an
-  isolated Postgres and a Cloudflare tunnel that proxies to the web service.
-  Cloudflare account and zone come from the new ``cloudflare_account_id``,
-  ``cloudflare_zone_id`` and ``cloudflare_dns_zone`` config keys, and
-  ``servers add --default-ingress`` sets a server's default. A fresh deploy
-  refuses an app name whose tunnel already exists. Destroy stops the
-  connector before deleting the DNS record and tunnel, and can be re-run if
-  that cleanup fails. A deploy that cannot record a new tunnel on the
-  server deletes it again. ``get_docker_compose_yml`` no longer takes
-  ``executor``.
-- Set ``DALLINGER_SOURCE`` to a Dallinger checkout to bake that tree into a
-  docker-ssh experiment image even when ``DALLINGER_NO_EGG_BUILD`` is set.
-  A custom experiment Dockerfile gets a final step that installs that wheel.
-  Dallinger pins given as Git URLs are replaced by the local wheel as well
-  (extras such as ``[docker]`` are dropped from the rewritten line).
-- Added Docker-first parallelism settings: ``web_processes`` (number of
-  gunicorn web processes, given as a number or ``auto``, the default),
-  ``worker_processes`` (number of worker containers in ``dallinger docker``
-  and Docker SSH deployments, default ``1``) and
-  ``worker_greenlets_per_process`` (tasks each worker process runs at once,
-  on Heroku and Docker, default ``20``). For CPU-heavy tasks, set
-  ``worker_greenlets_per_process = 1`` and add worker processes. Each
-  worker's Redis connection pool grows with its greenlets, so values above
-  40 don't wait for connections. Heroku still sizes worker dynos with
-  ``num_dynos_worker``. Docker deployments used to read ``num_dynos_worker``
-  too; if only ``num_dynos_worker`` is set, they still use it, with a
-  ``FutureWarning`` asking for ``worker_processes``.
-
-- A real-time engine for live multiplayer games (#9974). An experiment
-  subclasses `RealtimeGame` to write a game type, lists its game types in
-  `Experiment.realtime_games`, and starts a session with
-  `create_realtime_session`, then finds a player's sessions and their outcomes
-  with `realtime_sessions_for(participant, game_type)`, or reads one session's
-  outcome with `realtime_result(session_id)`. A session starts once the
-  transaction that created it commits. Runner processes play the sessions,
-  keeping the game state in Redis.
-  Each worker process of an experiment with game types
-  starts one with the new `dallinger_realtime` command, and starts another
-  whenever it exits. Each session's messages, clock measurements, effects,
-  checkpoints and ending are saved in the new `realtime_session` and
-  `realtime_event` tables, which exports include. Several runners can share
-  an experiment's sessions, and a session carries on from its last save if its
-  runner dies. A page joins a session by opening its websocket with the
-  session's id as a `session` query parameter, on `/chat` or
-  `/experiment-socket`, and sends its moves on the game type's channel, within
-  a per-socket rate limit the game type sets. `dallinger verify` and deploys
-  check an experiment's game types. Dallinger now needs Redis 7.0 or
-  later. `RealtimeGame`, `Reject` and the session functions import from
-  `dallinger.realtime`, and the new "Real-Time Games" docs page describes the
-  engine. The experiment isn't complete while any of its sessions is
-  running, so a `HighPerformanceBotBase` bot that a game type plays for can
-  sign off once it has joined.
-- JavaScript helpers for real-time game pages, in the new
-  `dallinger-realtime.js`, which the base layout loads after `dallinger2.js`
-  when an experiment has game types.
-  `dallinger.waitForRealtimeSession(gameChannel)` resolves with the id of the
-  participant's session of a game type once the experiment starts it, or at
-  once if one is running, waiting on an `/experiment-socket` connection with
-  the new `wait_for_game` query parameter.
-  `dallinger.joinRealtimeSession(gameChannel)` waits the same way, then joins
-  the session and resolves with its socket. Both take an `afterSession`
-  option, so that only a session newer than one the page already has counts,
-  and a `scope` option for the page load.
-  `openExperimentSocket` and `openChatSocket` take `session` and
-  `gameChannel` options to join a session. Such a socket's `send` numbers the
-  messages it sends on the game channel, and `onView`, `onRejected`,
-  `onEnded`, `onResultSaved` and `resultSaved()` report the game's views,
-  rejections and ending. The socket measures the server's clock for
-  `sessionTime()` and `serverTime(browserTime)`, which converts times from
-  `dallinger.browserTime()`, and `onClock` reports each measurement.
-  The `predict` and `interpolate` options add `predictedView()`, which shows
-  the player's own moves at once, and `interpolatedView()`, which moves the
-  other players smoothly between tick views. The "Real-Time Games" docs page
-  describes a game's page.
-- A `bargaining` demo, a real-time game in which a buyer and a seller, each
-  knowing only their own value, bargain over a price against a clock that
-  starts once both players are there. Each player's bonus is paid from the
-  saved outcomes, and participants recruited as `HighPerformanceBotBase` bots
-  are played by the game type's `bot` method. The `rounds` setting has a pair
-  play several rounds, each started from an effect when the last one ends,
-  and `chat` lets the pair talk on `/chat`, with the experiment saving each
-  message as an `Info`. Its README walks through building the game.
-- A `coins` demo, a real-time game in which two to four players move around
-  an arena collecting coins. Its page uses prediction for the player's own
-  moves and interpolation for the other players, and the game type caps how
-  fast a page can move its player. Settings turn on stealing and bouncing
-  between players and set the bots' speed and the bonus per coin, and the
-  instructions describe them. Each steal and bounce is saved as
-  an effect and an `Info`, and only the moves that collect a coin or touch
-  another player are saved. Its README walks through building the game.
-- `Experiment.accept_websocket_connection(participant_id, scope)` lets an
-  experiment refuse an `/experiment-socket` connection when it opens. A falsy
-  return closes the socket with code `1008`, and Dallinger's client helpers
-  stop reconnecting.
-- `db.run_after_commit` runs a function once the outermost transaction
-  commits, and never if the transaction, or the savepoint it was added in,
-  rolls back. Its optional `description` names the function in the warning
-  logged when the transaction ends without a commit.
-
-### Fixed
-
-- Under the development server (`dallinger develop debug`, and tools such as
-  PsyNet that run `flask run` locally), a websocket the server closes, for
-  example one refused by `accept_websocket_connection`, now reaches the
-  browser with its close code. The development server wrote an HTTP
-  response after the close frame, so browsers reported code 1006, and a
-  refused connection reconnected about twice a second for as long as the
-  page stayed open. Deployed servers, which run gunicorn, were not affected.
-- `dallinger constraints generate` compiles for the newest patch release of
-  the Python version in `.python-version` when the file names only the minor
-  version, such as `3.11`. uv reads `3.11` as Python 3.11.0, so the compile
-  failed for packages that need a later 3.11 patch, such as
-  `soupsieve==3.0.4` in Dallinger's pins, which needs Python 3.11.5. It also
-  no longer downloads a Python interpreter to compile.
-- `dallinger ec2` commands that manage Route 53 records now use the hosted
-  zone whose name is the longest suffix of the DNS host, preferring public
-  zones, and report an error if two zones tie (provisioning stops; `start`,
-  `stop` and `teardown` warn and skip the DNS step). They used the first zone
-  whose name merely contained the host's last two labels, which could be a
-  parent, private or unrelated zone. `ec2 start` now waits for the instance to
-  accept SSH connections (ten attempts, as provisioning does) and warns if it
-  isn't reachable. SSH connections from `docker-ssh` and `ec2` now give up
-  if the TCP connection isn't made within 15 seconds per address. `ec2 stop`,
-  `restart` and `teardown` say that the stop, reboot or termination was
-  requested rather than complete, DNS cleanup names every record it removed
-  (e.g. `exp.example.org and *.exp.example.org`), and `--name` is documented
-  as the instance's Name tag. The internal helpers `filter_zone_ids`,
-  `get_domain` and `get_subdomain` in `dallinger.command_line.lib.ec2` were
-  replaced by `find_hosted_zone_id`.
-- `init_db(drop_all=True)` now checks that redis is reachable before
-  dropping any tables, and raises with the database left unchanged if it
-  isn't, instead of leaving the database with no tables.
-- `dallinger.identity.uniqueId` keeps the participant's value on pages whose
-  URL has no `workerId` and `assignmentId`, such as the ones `goToPage()`
-  opens. It was set to `"undefined:undefined"` there.
-- `dallinger.loadParticipant()` stores the participant's `unique_id`, so a
-  resumed participant's exit link carries it. `/load-participant` returns
-  `unique_id` and `worker_id` only when the request's worker id matches the
-  participant's. `loadParticipant()` clears a stored `unique_id` that ends
-  with another assignment's id.
-- Fixed a race condition in `POST /participant` where two concurrent signup
-  requests could both be recorded as `"working"` when only one should be
-  (write-skew at the occupancy count). Also fixed the related issue where a
-  routine participant status update (e.g. `"submitted"`) could block a new
-  signup due to a table-wide `LOCK TABLE ... EXCLUSIVE MODE` conflict. The
-  fix replaces both the table lock and `@db.serialized` on this route with a
-  PostgreSQL transaction-level advisory lock (`pg_advisory_xact_lock`) that
-  serializes signup decisions without interfering with unrelated participant
-  writes. A 5-second `lock_timeout` prevents a wedged holder from blocking
-  all signups indefinitely. The `lock_table_when_creating_participant`
-  configuration option is now ignored; the advisory lock is always used.
-  `psycogreen` is now a dependency: gunicorn web workers and RQ gevent workers
-  apply `psycogreen.patch_psycopg2()` so that psycopg2 socket waits yield to
-  the gevent event loop rather than blocking the OS thread. As a consequence,
-  experiment code must not call `dallinger.data.export()` or `ingest_zip()`
-  from inside a web handler or RQ job, as psycogreen's async mode does not
-  support `COPY`. The `dallinger export` CLI command is unaffected (it runs
-  in a separate process where psycogreen is never applied).
-
-### Changed
-
+- `POST /launch` now requires the dashboard login (`dashboard_user` and
+  `dashboard_password`) with HTTP Basic authentication and answers 403
+  without it. Previously anyone could call it on a deployed experiment to
+  rerun its setup and reopen recruitment, which on Prolific could publish
+  another study. `dallinger debug`, `develop`, `sandbox`/`deploy`, `load`
+  (when replaying), `docker` and `docker-ssh` send the login for you, and
+  `handle_launch_data()` sends
+  the loaded config's login unless given `auth=(user, password)`.
+  `develop debug` puts the login in its launch job, so the launch, and the
+  dashboard tab it opens, still work when another experiment's worker on
+  the same Redis database picks the job up. The
+  server also refuses, with 403, a launch that a browser sends from another
+  site's page, even with the login, because browsers attach saved HTTP
+  Basic credentials, such as those `dallinger debug` opens the dashboard
+  with, to cross-site form posts. A 403 stops the deploy with the new
+  `dallinger.deployment.LaunchRefused` error (a `click.ClickException`),
+  without retrying, and shows the start of the server's response.
+  `sandbox`/`deploy`, `docker sandbox`/`deploy` and `docker-ssh` also show
+  how to remove the app, and
+  `dallinger debug` and `dallinger load` report the error instead of
+  carrying on with the server running. Once a server restarts with an empty
+  `dashboard_password`, the old password no longer opens the dashboard or
+  launches the experiment, and existing dashboard sessions and remember-me
+  cookies stop working (Codespaces still logs the dashboard in
+  automatically). New helpers: `handle_launch_data()` takes `app_id=` for
+  the destroy hint, and `dallinger.deployment.launch_auth()`,
+  `dallinger.utils.fill_dashboard_login()` and
+  `dallinger.utils.fill_config_dashboard_login()` read or fill the login.
+  When
+  `dashboard_user` or `dashboard_password` is unset or empty, every
+  deploy command, including `dallinger debug` and `develop`, uses `admin`
+  and a new random password, including
+  `docker deploy-image` and `docker-ssh` deploys that reuse a prebuilt
+  `docker_image_name`, and the experiment server takes an empty
+  `dashboard_user` to mean `admin`. An empty `dashboard_user` or
+  `dashboard_password` environment variable now counts as unset, so it no
+  longer overrides `config.txt` or `~/.dallingerconfig`. The launch request
+  sends the login as UTF-8, so passwords with non-ASCII characters work.
+  This breaks code that called the `launch` view directly, outside a
+  request: call the new `launch_experiment()` instead, as the `webapp`
+  pytest fixture now does. It also breaks scripts that POST `/launch`
+  themselves: add the login, e.g.
+  `curl -u "admin:<password>" -X POST <app URL>/launch`.
 - `dallinger ec2 stop`, `start` and `teardown` now use the DNS host saved when
   the instance was provisioned, so they no longer need `--dns-host` (instances
   provisioned by older Dallinger versions still do). `stop` and `teardown`
@@ -707,7 +1075,6 @@
   mturk` in debug mode no longer builds an MTurk service or raises its
   constructor errors, and `recruiter = prolific` builds only the debug
   Prolific recruiter.
-
 - docker-ssh commands print much less. Spinners only animate in a terminal,
   and errors no longer interleave with spinner frames. Each command shares one
   SSH connection per server instead of reconnecting for every step, and
@@ -963,6 +1330,14 @@
   ``up -d`` and ``docker debug`` failures. To turn JIT off in an existing local ``dallinger_postgres``
   container, run ``dallinger docker stop-services`` and then
   ``start-services``; the data volume is kept.
+- `db.queue_message` publishes only when the outermost transaction commits,
+  not also when a savepoint is released. An error in a function run after a
+  commit is logged rather than raised from `commit()`.
+- A web worker that gets `SIGTERM` closes its websockets with code `1001`, so
+  browsers reconnect to another web process straight away instead of being
+  dropped when the platform kills the process.
+- `init_db(drop_all=True)` also deletes every real-time session from Redis, so
+  it now needs Redis.
 
 ### Deprecated
 
@@ -977,17 +1352,134 @@
   ``prolific_maximum_allowed_minutes`` is now a ``FutureWarning`` too, and no
   longer changes the global warnings filter.
 
-- `db.queue_message` publishes only when the outermost transaction commits,
-  not also when a savepoint is released. An error in a function run after a
-  commit is logged rather than raised from `commit()`.
-- A web worker that gets `SIGTERM` closes its websockets with code `1001`, so
-  browsers reconnect to another web process straight away instead of being
-  dropped when the platform kills the process.
-- `init_db(drop_all=True)` also deletes every real-time session from Redis, so
-  it now needs Redis.
-
 ### Fixed
 
+- Releases tag the bot image as `ghcr.io/dallinger/dallinger-bot:latest`.
+  They used to tag it as `ghcr.io/dallinger/dallinger:latest`, which made
+  `dallinger:latest` an image with Chrome and left `dallinger-bot:latest` at
+  an image from 2021. Experiment images built on `latest`, for example for a
+  pre-release Dallinger pin, now get the right base image.
+- Links to the Dallinger documentation in the README, the dashboard, the
+  Docker deployment error messages, the demo READMEs and the demo guide point
+  to `https://dallinger.readthedocs.io/latest/`. The documentation moved
+  there from `/en/latest/`, and the old addresses return 404. The README no
+  longer shows the Code Climate badge, which Code Climate stopped serving
+  when its code-quality service moved to Qlty. Its build badge links to the
+  workflow page instead of the badge image, and its demos badge counts the
+  15 demos.
+- The `repr()` of a local Procfile runner no longer raises when the runner
+  or one of its child processes exits while it is built, and separates a
+  Python child's command-line arguments with spaces. Starting and stopping
+  the local server likewise no longer crash on macOS when one of its
+  processes exits while its children are listed.
+- `local_worker_processes()`, which the `clear_workers` pytest fixture and
+  PsyNet's debug start-up use to find leftover local workers, skips a
+  process that exits while it is being read. Before, psutil could raise
+  `SystemError` or `OSError` (depending on its version) for such a process
+  on macOS, and the calling command crashed.
+- Importing Dallinger no longer raises a `DeprecationWarning` from
+  python-json-logger: the JSON log formatter is imported from
+  `pythonjsonlogger.json` instead of the deprecated
+  `pythonjsonlogger.jsonlogger`, and Dallinger requires
+  python-json-logger 3.1 or later.
+- `dallinger docker sandbox` and `dallinger docker deploy` (Heroku with
+  Docker) no longer fail with a
+  `KeyError` after a successful launch when it reports the dashboard
+  login.
+- The database dashboard's "Compensate Command" button now quotes the
+  recruiter, worker id and dollar amount in the `dallinger compensate`
+  commands it copies, so pasting them into a shell can no longer run
+  commands hidden in a worker id that a participant chose. It refuses to
+  build a command for a missing value, one containing control characters,
+  which a terminal could act on when pasted, or one containing a backslash,
+  which the fish shell treats as an escape inside single quotes.
+- The dashboard's database view no longer fails with a server error when the
+  URL names a table such as `info` or `node` without a
+  `polymorphic_identity`; it now lists every row of that table, and can show
+  columns declared only on subclasses. An unknown
+  table or polymorphic identity returns a 404 instead of a server error, and
+  a `polymorphic_identity` without a `table` returns a 400.
+- The Monitoring and Database dashboards escape participant data before
+  the browser reads it as HTML. Previously a participant answer or other
+  database value containing HTML could run in the admin's browser: on
+  `/dashboard/monitoring` by closing the page's script with `</script>`, and
+  on `/dashboard/database` through the table's search-pane filter labels.
+  The Database dashboard's script options, which include the page's query
+  string, are escaped the same way as a precaution.
+  `Experiment.table_search_panes` now returns HTML-escaped labels;
+  experiments that override it should escape their own labels too.
+- Error pages show a participant's worker, assignment and HIT ids only to a
+  request that carries the participant's `unique_id`, or their worker and
+  assignment ids. Requests that name only a
+  `participant_id` or `node_id`, such as `/error-page` or a failing
+  `/node/<node_id>/...` call, used to reveal them, and with them the
+  participant's `unique_id`. In the participant's browser,
+  `dallinger.error()` fills the ids back in.
+- `/handle-error` finds the participant from a `worker_id` or
+  `assignment_id` when the report has no `participant_id`, and completes
+  them. It used to skip completing them, unless their worker and assignment
+  ids happened to be equal. The error page's form now also sends the
+  `participant_id`, and its worker and assignment ids even without a HIT id.
+- Under the development server (`dallinger develop debug`, and tools such as
+  PsyNet that run `flask run` locally), websockets close cleanly, whichever
+  side closes them. The development server wrote an HTTP response after the
+  close frame, so Chrome reported `Invalid frame header` and code 1006: a
+  connection refused by `accept_websocket_connection` reconnected about
+  twice a second for as long as the page stayed open, and every connection
+  a page closed itself logged the error in the browser console. Deployed
+  servers, which run gunicorn, were not affected. On any server, a
+  websocket route that fails now logs its error and closes its connection
+  with code 1011, instead of answering with an HTTP 500 response.
+- `dallinger constraints generate` compiles for the newest patch release of
+  the Python version in `.python-version` when the file names only the minor
+  version, such as `3.11`. uv reads `3.11` as Python 3.11.0, so the compile
+  failed for packages that need a later 3.11 patch, such as
+  `soupsieve==3.0.4` in Dallinger's pins, which needs Python 3.11.5. It also
+  no longer downloads a Python interpreter to compile.
+- `dallinger ec2` commands that manage Route 53 records now use the hosted
+  zone whose name is the longest suffix of the DNS host, preferring public
+  zones, and report an error if two zones tie (provisioning stops; `start`,
+  `stop` and `teardown` warn and skip the DNS step). They used the first zone
+  whose name merely contained the host's last two labels, which could be a
+  parent, private or unrelated zone. `ec2 start` now waits for the instance to
+  accept SSH connections (ten attempts, as provisioning does) and warns if it
+  isn't reachable. SSH connections from `docker-ssh` and `ec2` now give up
+  if the TCP connection isn't made within 15 seconds per address. `ec2 stop`,
+  `restart` and `teardown` say that the stop, reboot or termination was
+  requested rather than complete, DNS cleanup names every record it removed
+  (e.g. `exp.example.org and *.exp.example.org`), and `--name` is documented
+  as the instance's Name tag. The internal helpers `filter_zone_ids`,
+  `get_domain` and `get_subdomain` in `dallinger.command_line.lib.ec2` were
+  replaced by `find_hosted_zone_id`.
+- `init_db(drop_all=True)` now checks that redis is reachable before
+  dropping any tables, and raises with the database left unchanged if it
+  isn't, instead of leaving the database with no tables.
+- `dallinger.identity.uniqueId` keeps the participant's value on pages whose
+  URL has no `workerId` and `assignmentId`, such as the ones `goToPage()`
+  opens. It was set to `"undefined:undefined"` there.
+- `dallinger.loadParticipant()` stores the participant's `unique_id`, so a
+  resumed participant's exit link carries it. `/load-participant` returns
+  `unique_id` and `worker_id` only when the request's worker id matches the
+  participant's. `loadParticipant()` clears a stored `unique_id` that ends
+  with another assignment's id.
+- Fixed a race condition in `POST /participant` where two concurrent signup
+  requests could both be recorded as `"working"` when only one should be
+  (write-skew at the occupancy count). Also fixed the related issue where a
+  routine participant status update (e.g. `"submitted"`) could block a new
+  signup due to a table-wide `LOCK TABLE ... EXCLUSIVE MODE` conflict. The
+  fix replaces both the table lock and `@db.serialized` on this route with a
+  PostgreSQL transaction-level advisory lock (`pg_advisory_xact_lock`) that
+  serializes signup decisions without interfering with unrelated participant
+  writes. A 5-second `lock_timeout` prevents a wedged holder from blocking
+  all signups indefinitely. The `lock_table_when_creating_participant`
+  configuration option is now ignored; the advisory lock is always used.
+  `psycogreen` is now a dependency: gunicorn web workers and RQ gevent workers
+  apply `psycogreen.patch_psycopg2()` so that psycopg2 socket waits yield to
+  the gevent event loop rather than blocking the OS thread. As a consequence,
+  experiment code must not call `dallinger.data.export()` or `ingest_zip()`
+  from inside a web handler or RQ job, as psycogreen's async mode does not
+  support `COPY`. The `dallinger export` CLI command is unaffected (it runs
+  in a separate process where psycogreen is never applied).
 - Local launches (``dallinger develop debug``, and tools such as PsyNet that
   launch a local server the same way) no longer draw the "Waiting for the
   experiment URL to become reachable" progress bar, which the local server's
@@ -1033,7 +1525,6 @@
   It reports an error only if no region can be used. Messages about the
   default region name the region actually used. The `ec2` extra now
   installs `tabulate`, which `dallinger ec2 list instances` needs.
-
 - `dallinger docker-ssh deploy` and `dallinger docker-ssh sandbox` now reject
   app names the server already uses, whether given with `--app` or taken from
   an `--archive`, before running anything on the server, in any case, with
@@ -1092,7 +1583,6 @@
   ad URL. They had been given the configured recruiter, and with
   `recruiter = multi` their questionnaire submission failed with
   `NotImplementedError` from `MultiRecruiter.on_task_completion`.
-
 - A docker-ssh Cloudflare deploy that can't find the Cloudflare API token now
   stops before it connects to the server, builds the image there or removes
   the app's Redis and Postgres volumes. It fails with an `Error:` line that
@@ -1185,7 +1675,6 @@
   `.env` file is readable by its owner only and is written after the debug
   image is built, so the key is not baked into the image, and compose refuses
   to start the containers without a key.
-
 - Dallinger's Docker commands no longer import pip's private internals to
   read an experiment's ``requirements.txt``, so they work in uv-created
   environments without pip. ``packaging`` is now a declared dependency.
@@ -1307,15 +1796,9 @@
   `Configuration.data` is now a read-only tuple: added layers first, then
   loaded layers, each newest first. Use `extend()`, `set()` or `override()`
   to change the configuration.
-
-### Fixed
-
 - `DevProlificRecruiter` no longer reports or logs that a study was created on
   Prolific when opening recruitment in debug mode; its launch message and log
   say the study is simulated and that nothing was created on Prolific.
-
-### Fixed
-
 - The `clear_workers` test fixture now stops only the local
   `dallinger_heroku_*` web and worker processes that use the test run's
   `DATABASE_URL`; `heroku local` then shuts down the rest of that session. It
@@ -1323,9 +1806,6 @@
   line mentioned "heroku", including Heroku CLI sessions in other checkouts or
   terminals. The new `dallinger.heroku.tools.local_worker_processes()` returns
   these processes for other tools, such as PsyNet, to reuse.
-
-### Fixed
-
 - `dallinger debug` no longer spins at full CPU after `heroku local` exits:
   the output monitor now stops at end of output and logs the exit code,
   unless the exit followed a requested stop, such as when the experiment
@@ -1334,8 +1814,25 @@
   caller's, which it never reads. Startup failures also cancel the timeout
   alarm instead of leaving it armed after the original error.
 
+### Removed
+
+- Removed the internal helper `dallinger.command_line.docker.add_image_name`.
+- The `/notifications` and `/mturk-sns-listener` routes are gone, since
+  MTurk has closed. They queued participant events, such as marking a
+  participant abandoned or submitted, for anyone who sent a guessable
+  `participant_id` or an assignment id.
+- Removed the Vagrant development environment (``Vagrantfile`` and the Vagrant
+  setup documentation). It targeted Ubuntu 16.04, Python 3.6, and PostgreSQL
+  9.5 and could not install current Dallinger. Use a normal install or Docker
+  instead.
+
 ### Updated
 
+- Updated Python dependencies (regenerated `requirements.txt`,
+  `dev-requirements.txt`, and `constraints.txt`; bumped the ruff pre-commit
+  hook to v0.17.4). Runtime updates include boto3/botocore 1.43.125,
+  platformdirs 4.14.5, and soupsieve 4.0.1. The `data` and `ec2` extras
+  now use pandas 3.1.1.
 - Upgraded Paramiko to 5, which fixes CVE-2026-44405 by removing SHA-1 from
   RSA signatures and key exchange. docker-ssh and EC2 commands that use an RSA
   key, or reach a server with an RSA host key, now need OpenSSH 7.2 or newer
@@ -1367,6 +1864,20 @@
   setup documentation). It targeted Ubuntu 16.04, Python 3.6, and PostgreSQL
   9.5 and could not install current Dallinger. Use a normal install or Docker
   instead.
+- Updated Python dependencies (regenerated `requirements.txt`,
+  `dev-requirements.txt`, and `constraints.txt`; bumped the ruff pre-commit
+  hook to v0.17.3). Runtime updates include WTForms 3.3.2, certifi
+  2026.10.23, boto3/botocore 1.43.123, and uv 0.13.6. Removed the
+  `rpds-py<2026.5.1` dependency, which Dallinger listed only to cap the
+  version; dev installs now get rpds-py 2026.9.1 through `jsonschema`.
+- Dallinger now requires RQ 3 (`rq>=3,<4`) and pins RQ 3.0.0. The
+  gevent worker passes each job its execution and keeps that execution alive
+  for the job's whole timeout, so jobs no longer fail with `perform_job()
+  missing 1 required positional argument: 'execution'`. Under RQ 2, for
+  example in a Docker image built from a local Dallinger checkout, the worker
+  now refuses to start instead of losing every job. Experiments whose
+  `constraints.txt` pins RQ 2 must regenerate it with `dallinger constraints
+  generate` before using this version.
 
 ## [v12.4.0](https://github.com/dallinger/dallinger/tree/v12.4.0) (2026-09-21)
 

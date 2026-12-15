@@ -385,6 +385,7 @@ var dallinger = (function () {
           'hit_id': dlgr.identity.hitId,
           'worker_id': dlgr.identity.workerId,
           'assignment_id': dlgr.identity.assignmentId,
+          'unique_id': dlgr.identity.uniqueId,
           'fingerprint_hash': dlgr.identity.fingerprintHash,
         },
         $form;
@@ -394,12 +395,16 @@ var dallinger = (function () {
     if (rejection.html) {
       $('html').html(rejection.html);
       $form = $('form#error-response');
+      $('#error-hit-id:empty').text(hit_params.hit_id || '');
+      $('#error-assignment-id:empty').text(hit_params.assignment_id || '');
+      $('#error-worker-id:empty').text(hit_params.worker_id || '');
     } else {
       $form = $('<form>').attr('action', '/error-page').attr('method', 'POST');
       $('body').append($form);
     }
-    if (rejection.data.participant_id) {
-      add_hidden_input($form, 'participant_id', rejection.data.participant_id);
+    var participantId = rejection.data.participant_id || dlgr.identity.participantId;
+    if (participantId) {
+      add_hidden_input($form, 'participant_id', participantId);
     }
     add_hidden_input($form, 'request_data', rejection.requestJSON);
     for (var prop in hit_params) {
@@ -418,12 +423,16 @@ var dallinger = (function () {
    * @returns {string} The exit page's path and query string.
    */
   dlgr.recruiterExitRoute = function() {
+    return "/recruiter-exit?" + $.param(participantParams());
+  };
+
+  function participantParams() {
     var params = {participant_id: dlgr.identity.participantId};
     if (dlgr.identity.uniqueId) {
       params.unique_id = dlgr.identity.uniqueId;
     }
-    return "/recruiter-exit?" + $.param(params);
-  };
+    return params;
+  }
 
   /**
    * Notify the experiment that the participant's assignment is complete.
@@ -442,12 +451,9 @@ var dallinger = (function () {
    */
   dlgr.submitAssignment = function() {
     var deferred = $.Deferred(),
-        participantId = dlgr.identity.participantId,
         exitRoute = dlgr.recruiterExitRoute();
 
-    dlgr.post('/worker_complete', {
-        'participant_id': participantId
-    }).done(function () {
+    dlgr.post('/worker_complete', participantParams()).done(function () {
       deferred.resolve();
       dlgr.allowExit();
 
@@ -922,8 +928,10 @@ var dallinger = (function () {
     if (RESERVED_CHANNELS.indexOf(this.channel) !== -1) {
       throw new Error('The "' + this.channel + '" channel is reserved for Dallinger\'s own use.');
     }
-    this.participantId = dlgr.identity.participantId;
-    this.scope = options.scope === undefined ? dlgr.pageScope : options.scope;
+    // An ``_anonymous`` socket names nobody, so the server doesn't check it.
+    var anonymous = Boolean(options._anonymous);
+    this.participantId = anonymous ? null : dlgr.identity.participantId;
+    this.scope = anonymous ? null : (options.scope === undefined ? dlgr.pageScope : options.scope);
     if (joinSession === null) {
       SESSION_OPTIONS.forEach(function (name) {
         if (options[name] != null) {
@@ -939,7 +947,7 @@ var dallinger = (function () {
     this._callbacks = {broadcast: [], direct: [], open: [], refused: []};
     this.raw = new ReconnectingWebSocket(socketUrl(route, {
       channel: this.channel,
-      worker_id: dlgr.identity.workerId,
+      worker_id: anonymous ? null : dlgr.identity.workerId,
       participant_id: this.participantId,
       scope: this.scope,
       session: this.session
@@ -1111,8 +1119,9 @@ var dallinger = (function () {
 
   /**
    * Call ``callback`` with the close code and reason if the server refuses the
-   * connection, as the ``/experiment-socket`` route does for an unknown
-   * participant. The connection is not retried either way, and without a
+   * connection, as ``/experiment-socket`` and ``/chat`` do for an unknown
+   * participant or when ``accept_websocket_connection`` returns false. The
+   * connection is not retried either way, and without a
    * callback the refusal is logged to the console.
    *
    * @param {function} callback - Called with the close code and reason
@@ -1162,7 +1171,9 @@ var dallinger = (function () {
    * Open a WebSocket connection to the ``/chat`` route, which publishes each
    * message it is sent to the channel the message names.
    *
-   * The connection identifies the participant from ``dallinger.identity``.
+   * The connection identifies the participant from ``dallinger.identity``,
+   * if there is one. The server then refuses it if that participant does not
+   * exist or the experiment's ``accept_websocket_connection`` method says no.
    *
    * @example
    * var chatroom = dallinger.openChatSocket({channel: 'chatroom'});
@@ -1187,9 +1198,9 @@ var dallinger = (function () {
    *   game type's ``channel``, on which ``send`` sends the player's messages
    *   to the game. ``dallinger.joinRealtimeSession`` sets it itself.
    * @param {function} [options.predict] - With ``session``, to show the
-   *   player's own moves at once: ``predict(view, message)`` returns the
-   *   view as it would be once the game applied the message. See
-   *   ``predictedView``.
+   *   player's own moves at once: ``predict(view, message, sentAt)``
+   *   returns the view as it would be once the game applied the message.
+   *   See ``predictedView``.
    * @param {function} [options.interpolate] - With ``session``, to show
    *   other players moving smoothly: ``interpolate(a, b, fraction)`` returns
    *   the view ``fraction`` of the way from tick view ``a`` to tick view
@@ -1234,6 +1245,10 @@ var dallinger = (function () {
    * This method is called automatically within `createParticipant()` and the
    * default waiting room page.
    *
+   * The connection names no participant, since it only listens to the
+   * ``quorum`` channel, so the experiment's ``accept_websocket_connection``
+   * method is not asked about it.
+   *
    * @returns {jQuery.Deferred} See :ref:`deferreds-label`
    */
   dlgr.waitForQuorum = function () {
@@ -1243,7 +1258,7 @@ var dallinger = (function () {
       window.dallingerPresence.setWaiting(true);
       deferred.always(function () { window.dallingerPresence.setWaiting(false); });
     }
-    dlgr.openChatSocket({channel: "quorum"}).onBroadcast(function (data) {
+    dlgr.openChatSocket({channel: "quorum", _anonymous: true}).onBroadcast(function (data) {
       dlgr.updateProgressBar(data.n, data.q);
       if (data.n === data.q) {
         deferred.resolve();

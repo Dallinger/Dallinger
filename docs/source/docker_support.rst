@@ -13,6 +13,11 @@ With regular Heroku builds this can't be guaranteed, since the code needs to be 
 An account on a docker registry is necessary to publish an experiment image.
 It's not necessary to deploy an existing image from a public registry.
 
+.. note::
+
+    Dallinger's Docker Compose templates require Docker Engine 25.0 or later
+    and Docker Compose 2.24.0 or later (for ``healthcheck.start_interval``).
+
 
 
 Local development
@@ -251,6 +256,11 @@ server, so upgrade when no classic experiment is live. For example, the Postgres
 ``servers upgrade``. Caddy may re-issue the server's certificates once, on that
 first upgrade.
 
+On a server set up by Dallinger 13.0 or earlier, ``servers upgrade`` also
+moves the shared Postgres from PostgreSQL 12 to 18 and stops every classic app
+while it copies their data. Read :ref:`moving-to-postgresql-18` before you run
+it there.
+
 ``servers add`` (on a fresh server) and ``servers upgrade`` leave the shared
 files ``Caddyfile``, ``docker-compose.yml``, ``dozzle-users.yml`` and
 ``.env.json`` read-only (mode 0444); Dallinger makes them writable only while
@@ -345,10 +355,12 @@ can be run again.
 With either ingress, deploy also refuses app names the server already uses:
 ``logs``, because the server serves its log viewer at ``logs.<server DNS name>``;
 ``caddy.d`` and ``root.d``, which are Caddy configuration directories beside the
-app directories in ``~/dallinger``; and ``dallinger``, the Compose project name of
-the shared services. The check ignores case, and for ``dallinger`` also covers
-names that Compose normalises to it, such as ``Dal.linger``. It applies to the
-app name from ``--app`` or from an ``--archive``.
+app directories in ``~/dallinger``; ``build-cache-leftovers``, the file in
+``~/dallinger`` that lists build cache a destroy couldn't remove yet; and
+``dallinger``, the Compose project name of the shared services. The check
+ignores case, and for ``dallinger`` also covers names that Compose normalises
+to it, such as ``Dal.linger``. It applies to the app name from ``--app`` or
+from an ``--archive``.
 
 Each app also gets an unprivileged Caddy front door (WebSockets, no Docker
 socket), which host Caddy or the tunnel now reach instead of web, and a
@@ -402,7 +414,8 @@ files shipped in the image cannot be edited in place. Deploy also chowns ``~/dal
 state directory, and writable host bind mounts under the home directory in
 ``docker_volumes`` (PsyNet defaults include ``~/psynet-data/assets``) so
 files left as root by older deploys stay writable. If a plain chown fails,
-deploy retries in a root ``alpine:3.20`` container, and warns if that fails.
+deploy retries in a root container of the controller's ``python`` Alpine
+image, and warns if that fails.
 
 Expensive services use ``restart: unless-stopped``: a host reboot brings
 back an app that was running, and an explicit hibernate stays stopped.
@@ -424,6 +437,91 @@ experiment's Dallinger pin.
 .. note::
 
       The intended use case is a server that you provisioned exclusively for use with Dallnger.
+
+.. _moving-to-postgresql-18:
+
+Moving to PostgreSQL 18
+-----------------------
+
+Dallinger 13.1 runs the shared Postgres on PostgreSQL 18, which can't open
+data written by PostgreSQL 12, the version of Dallinger 13.0 and earlier.
+
+- **New server:** a server set up with ``servers add`` or
+  ``dallinger ec2 provision`` from Dallinger 13.1 or later starts on
+  PostgreSQL 18. No action is required.
+- **Existing server:** a server set up by Dallinger 13.0 or earlier stays on
+  PostgreSQL 12, and deploys keep using it, until you move it with the steps
+  below.
+- **Cloudflare app:** each one has its own Postgres. A new deploy starts on
+  PostgreSQL 18 and requires no action. An ``--update`` keeps the version that
+  created the app's database volume, so an app deployed by Dallinger 13.0 or
+  earlier stays on PostgreSQL 12, which gets no security fixes. To move one to
+  18, export its data with ``dallinger docker-ssh export --app <app>
+  --no-scrub``, destroy the app, and deploy it again under the same name with
+  ``--archive`` and the exported zip.
+
+On every server that runs PostgreSQL 18, new or moved, no one may deploy with
+Dallinger 12 or earlier or run ``servers upgrade`` with Dallinger 13.0. Either
+can rewrite ``~/dallinger/docker-compose.yml`` so that it starts PostgreSQL 12,
+which takes every classic app on the server offline until ``servers upgrade``
+is run again with Dallinger 13.1 or later. Deploying with Dallinger 13.0 is
+permitted, because it doesn't write that file.
+
+To move an existing server:
+
+1. Notify everyone who deploys to the server of the rule above.
+2. As a precaution, export the data of every app you still need. The move
+   normally runs without problems, and the old volume keeps that data on the
+   server too, but an export also survives a mistake or a lost server.
+   ``--no-scrub`` keeps the participants' recruiter IDs, which the default
+   export replaces, and ``--local`` keeps the zip off Amazon S3. The zip is
+   saved as ``data/<app>-data.zip`` in the current directory.
+
+   .. code-block:: shell
+
+       dallinger docker-ssh export --server $SERVER --app <app> --no-scrub --local
+
+3. Choose a time when no classic app on the server has participants. The move
+   stops every classic app while it copies the databases, which takes longer
+   for larger databases.
+4. Run ``servers upgrade`` with Dallinger 13.1 or later. It asks before it
+   stops any app, and needs free disk space for about twice the size of the
+   databases.
+
+   .. code-block:: shell
+
+       dallinger docker-ssh servers upgrade --host $SERVER
+
+5. Check that the apps work. From then on, new data exists only in
+   PostgreSQL 18. The old volume keeps the data from before the move.
+6. Remove the old volume on the server:
+
+   .. code-block:: shell
+
+       docker volume rm dallinger_dallinger_pg_data
+
+How the move works
+~~~~~~~~~~~~~~~~~~
+
+``servers upgrade`` copies every database and role into the new volume
+``dallinger_dallinger_pg18_data`` and leaves the old volume,
+``dallinger_dallinger_pg_data``, unchanged. Hibernating apps stay hibernated.
+If anything fails before the shared Postgres switches to the copy, the server
+goes back to PostgreSQL 12 with its apps running. After an interrupted run,
+the next run finishes the switch, or refuses an unfinished copy and prints the
+commands that remove it; it also starts the apps the interrupted run stopped.
+A PostgreSQL 18 volume that ``servers upgrade`` didn't copy is refused the same
+way.
+
+After the switch, ``servers upgrade`` seals the old volume by renaming its
+``PG_VERSION`` file, so that an older client can't start PostgreSQL 12 on the
+data from before the move. To read that data again, rename the file back; the
+next ``servers upgrade`` seals it again:
+
+.. code-block:: shell
+
+    docker run --rm --entrypoint mv -v dallinger_dallinger_pg_data:/v \
+        postgres:18-trixie /v/PG_VERSION.copied-to-postgres-18 /v/PG_VERSION
 
 .. _idle-hibernation-rolling-recruitment:
 
@@ -494,6 +592,60 @@ Your deployment server must meet these requirements:
     * SSH should be configured with public key authentication
     * Your server's ``~/.ssh/authorized_keys`` file must contain the public key corresponding to your ``server_pem`` private key
     * The user on the server needs passwordless sudo
+
+.. _docker-network-address-pools:
+
+Docker network address pools
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Each docker-ssh app creates one Docker network (``<app>_app``), and classic
+ingress adds one shared ``dallinger`` network per server. By default Docker
+gives every network a large subnet, so a server runs out of address space
+after about 30 networks, counting other Compose projects on it. Docker also
+can't create networks when its default ranges overlap the server's own
+routes, for example a VPN's, even with only a few networks. Either way a
+deploy fails with ``all predefined address pools have been fully subnetted``
+(older Docker: ``could not find an available, non-overlapping IPv4 address
+pool among the defaults``). If ``docker network ls`` lists about 30
+networks, the pools are used up; otherwise look in ``ip route`` for routes,
+other than Docker's ``br-`` ones, inside ``172.16.0.0/12`` or
+``192.168.0.0/16``.
+
+Don't run ``docker network prune``: it removes every network that no running
+container uses, so fully stopped apps and other users' stopped Compose
+projects lose their networks and then fail to start. Remove a network with
+``docker network rm <name>`` only if its project is gone.
+
+To fix either cause, give Docker other subnets in ``/etc/docker/daemon.json``
+(merge this key into any settings already in the file):
+
+.. code-block:: json
+
+    {
+      "default-address-pools": [{"base": "10.200.0.0/16", "size": 24}]
+    }
+
+This allows 256 networks of 254 addresses each. Pick a ``base`` that no
+other network the server talks to uses: any range in ``ip route``, its own
+LAN, VPNs, and the addresses users connect from (check ``who``). Docker skips
+subnets that overlap a route and won't start if none is left; if the base
+overlaps other machines' addresses, the server can't reach them, including
+SSH sessions. Avoid
+``10.0.0.0/8`` ranges where a VPN routes them, and ``172.16.0.0/12`` on
+university and corporate networks, which often use it.
+
+Docker also won't start with an invalid file, so check it with
+``sudo dockerd --validate`` (Docker 23 or later) or
+``sudo python3 -m json.tool /etc/docker/daemon.json``. Neither check looks
+at routes. Then run ``sudo systemctl restart docker``, with console access
+at hand in case Docker doesn't come back. The restart stops every container
+on the server, and containers without a restart policy stay stopped, so on a
+shared server agree a time with its other users first. Adding
+``"live-restore": true`` and applying it with ``sudo systemctl reload
+docker`` before restarting usually keeps containers running through the
+restart, but Docker restores them on a best-effort basis; any it can't
+restore keep running unmanaged and must be stopped by hand. Existing
+networks keep their subnets; only new networks use the new pools.
 
 Verifying SSH Access
 --------------------
@@ -675,6 +827,12 @@ build step and the elapsed time. A step that takes 30 seconds or more is reporte
 with a ``Still on ...`` line, repeated every minute, also in redirected output.
 If the build fails, the full ``docker build`` log is printed with the path of its saved copy.
 Set ``DALLINGER_VERBOSE_BUILD=1`` to see the build output as it runs.
+Without its own ``Dockerfile``, an experiment's image is built on
+``ghcr.io/dallinger/dallinger`` with the Dallinger version it pins (``latest``
+for a pre-release). ``latest`` is the image of the highest ``X.Y.Z`` release,
+so a pre-release or a patch to an older release line doesn't move it.
+Set ``DALLINGER_BASE_IMAGE_TAG`` to use another tag, for example ``latest``
+before that version's image is published.
 Python callers that print their own summary, such as PsyNet, can invoke the command
 with ``show_summary=False``. This leaves out the links, logs command, passwords and
 recruitment message, which are all in the returned dict. If the health check, the
@@ -755,10 +913,30 @@ its Caddy configuration or Cloudflare tunnel,
 and its experiment image unless another app still uses that image. When you
 redeploy an app with ``--update``, the image it ran before is removed in the
 same way once the new containers are up. If the update fails before then, the
-old image stays on the server. A root-domain app deployed by an older
-Dallinger has its route inside the server's shared Caddyfile, which destroy
-leaves alone: it warns that the server's own host still points to the app and
-names ``servers upgrade``, which removes that route.
+old image stays on the server. Destroy also removes the Docker build cache
+that the app's builds on the server created, which deploys record in
+``~/dallinger/$APP_ID/build-cache-ids``; other apps' build cache stays. Cache
+that another app's image shares, or that a running build uses, stays too,
+listed in ``~/dallinger/build-cache-leftovers``, and a later destroy removes
+it once it is unused. Apps deployed before Dallinger recorded their build
+cache have no record, so their cache stays; ``docker builder du`` on the
+server shows it. The ``docker/dockerfile`` frontend that the default
+Dockerfile's ``# syntax=`` line pulls stays as well, as other apps' builds
+use it. Updates keep the cache, so that rebuilds reuse it, but a
+root-domain deploy without ``--update`` destroys the server's other apps, and
+so their cache, before it builds. Builds with ``--local-build`` leave their
+cache on the local machine. If a first deploy's build fails, or the deploy
+fails after it, the deploy keeps the cache so that a retry builds faster, and
+names the destroy command that removes it. Destroying such an app removes
+that cache, then its folder if the folder holds only the files a failed
+deploy leaves (``build-cache-ids``, ``logs.jsonl`` and an empty
+``secrets``); otherwise destroy leaves the folder and says so. A tunnel id
+left in ``secrets`` without its token also counts as deployed, so destroy
+removes that Cloudflare tunnel and its DNS record. A root-domain
+app deployed by an older Dallinger has its route inside the server's shared
+Caddyfile, which destroy leaves alone: it warns that the server's own host
+still points to the app and names ``servers upgrade``, which removes that
+route.
 
 Destroy only deletes or keeps the experiment's data when you choose to, at its
 prompt or with a flag. The data is:
@@ -842,8 +1020,8 @@ check of the shared Postgres only prints a note. If ``~/dallinger-data/$APP_ID``
 symlink, only the link is removed and its target is kept.
 
 The data folder's parent is often owned by root, so if the SSH user can't
-delete the folder, Dallinger deletes it with a short-lived root ``alpine``
-container.
+delete the folder, Dallinger deletes it with a short-lived root container of
+the controller's ``python`` Alpine image.
 
 .. note::
 

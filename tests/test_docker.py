@@ -1,5 +1,6 @@
 import importlib
 import io
+import json
 import os
 import re
 import sys
@@ -215,6 +216,50 @@ def test_deploy_heroku_docker_pushes_without_reassembling(tmp_path, in_exp_confi
     push_image.assert_called_once_with("registry/exp:tag")
 
 
+def test_deploy_heroku_docker_reports_the_configured_dashboard_login(
+    tmp_path, monkeypatch
+):
+    docker_cli = importlib.import_module("dallinger.command_line.docker")
+    # The deploy changes directory; restore it afterwards.
+    monkeypatch.chdir(tmp_path)
+
+    values = {
+        "mode": "debug",
+        "id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+        "docker_image_base_name": "registry/exp",
+        "dashboard_user": "lab",
+        "dashboard_password": "s3cret",
+    }
+    config = mock.MagicMock()
+    config.get.side_effect = lambda key, default=None: values.get(key, default)
+    config.__getitem__.side_effect = lambda key: values.get(key)
+    log = mock.Mock()
+
+    with (
+        mock.patch.object(docker_cli, "get_config", return_value=config),
+        mock.patch.object(docker_cli, "get_experiment_files"),
+        mock.patch.object(
+            docker_cli, "setup_experiment", return_value=("uid", str(tmp_path))
+        ),
+        mock.patch.dict(sys.modules, {"dallinger.docker.tools": mock.Mock()}),
+        mock.patch.object(docker_cli, "push_image"),
+        mock.patch.object(docker_cli, "heroku"),
+        mock.patch.object(docker_cli, "HerokuApp") as heroku_app,
+        mock.patch.object(
+            docker_cli, "handle_launch_data", return_value={"recruitment_msg": "ok"}
+        ),
+    ):
+        heroku_app.return_value.name = "dlgr-uid"
+        heroku_app.return_value._result.return_value = ""
+        result = docker_cli.deploy_heroku_docker(log=log, verbose=False)
+
+    assert result["dashboard_user"] == "lab"
+    assert result["dashboard_password"] == "s3cret"
+    printed = [call.args[0] for call in log.call_args_list]
+    assert "Dashboard user: lab" in printed
+    assert "Dashboard password: s3cret" in printed
+
+
 @pytest.fixture
 def docker_cli_without_base_name(tmp_path, monkeypatch):
     from dallinger.config import Configuration
@@ -304,7 +349,7 @@ def test_heroku_docker_deploy_needs_base_name(
     tools.build_image.assert_not_called()
 
 
-def get_yaml(config, ingress="classic"):
+def get_yaml(config, ingress="classic", **kwargs):
     from dallinger.command_line.docker_ssh import get_docker_compose_yml
 
     yaml_contents = get_docker_compose_yml(
@@ -312,12 +357,14 @@ def get_yaml(config, ingress="classic"):
         "dlgr-8c43a887",
         "ghcr.io/dallinger/dallinger/bartlett1932",
         ingress=ingress,
+        **kwargs,
     )
     return yaml.safe_load(yaml_contents)
 
 
-def test_postgres_services_disable_jit(tmp_path, stub_config):
+def test_postgres_services_run_postgres_18_without_jit(tmp_path, stub_config):
     from dallinger.command_line.docker_ssh import DOCKER_COMPOSE_SERVER_TPL
+    from dallinger.docker.postgres import POSTGRES_IMAGE
     from dallinger.docker.tools import DockerComposeWrapper
 
     wrapper = DockerComposeWrapper(stub_config, None, str(tmp_path), str(tmp_path))
@@ -332,9 +379,144 @@ def test_postgres_services_disable_jit(tmp_path, stub_config):
     ]
     for compose in composes:
         postgres = compose["services"]["postgresql"]
+        assert postgres["image"] == POSTGRES_IMAGE
+        volume, mount = postgres["volumes"][0].split(":")
+        assert mount == "/var/lib/postgresql"
+        assert "18" in volume or volume == "postgres_data"
         assert postgres["command"] == "postgres -c jit=off"
         assert "pg_isready -h 127.0.0.1 " in postgres["healthcheck"]["test"][1]
         assert "start_period" in postgres["healthcheck"]
+
+
+def test_compose_healthchecks_use_fast_start_interval_and_slow_steady_interval(
+    tmp_path, stub_config
+):
+    from dallinger.command_line.docker_ssh import DOCKER_COMPOSE_SERVER_TPL
+    from dallinger.docker.tools import DockerComposeWrapper
+
+    wrapper = DockerComposeWrapper(stub_config, None, str(tmp_path), str(tmp_path))
+    with mock.patch(
+        "dallinger.docker.tools.get_experiment_image_tag", return_value="tag"
+    ):
+        wrapper.copy_docker_compose_files()
+    composes = [
+        get_yaml({}, ingress="cloudflare"),
+        yaml.safe_load(DOCKER_COMPOSE_SERVER_TPL.render()),
+        yaml.safe_load((tmp_path / "docker-compose.yml").read_text()),
+    ]
+    checked = 0
+    for compose in composes:
+        for service in compose["services"].values():
+            hc = service.get("healthcheck")
+            if hc is None:
+                continue
+            checked += 1
+            assert hc["interval"] == "30s"
+            assert hc["start_interval"] == "2s"
+            assert hc["retries"] == 3
+            # start_period must be non-zero or Docker ignores start_interval.
+            assert hc["start_period"] in ("30s", "300s")
+    # Update this count if a new healthchecked service is added to the templates.
+    assert checked == 6
+
+
+def test_redis_services_disable_rdb_snapshots_with_aof(tmp_path, stub_config):
+    from click.testing import CliRunner
+
+    docker_cli = importlib.import_module("dallinger.command_line.docker")
+    from dallinger.docker.tools import DockerComposeWrapper
+
+    wrapper = DockerComposeWrapper(stub_config, None, str(tmp_path), str(tmp_path))
+    with mock.patch(
+        "dallinger.docker.tools.get_experiment_image_tag", return_value="tag"
+    ):
+        wrapper.copy_docker_compose_files()
+    composes = [
+        get_yaml({}, ingress="cloudflare"),
+        yaml.safe_load((tmp_path / "docker-compose.yml").read_text()),
+    ]
+    for compose in composes:
+        assert compose["services"]["redis"]["command"] == [
+            "redis-server",
+            "--appendonly",
+            "yes",
+            "--save",
+            "",
+        ]
+
+    with (
+        mock.patch.object(docker_cli.os, "system") as os_system,
+        mock.patch.object(docker_cli, "replace_outdated_postgres_container"),
+    ):
+        result = CliRunner().invoke(docker_cli.start_services)
+    assert result.exit_code == 0
+    redis_cmd = os_system.call_args_list[0].args[0]
+    assert "redis-server --appendonly yes --save ''" in redis_cmd
+
+
+def test_caddy_services_use_the_pinned_image():
+    from dallinger.command_line.docker_ssh import CADDY_IMAGE, DOCKER_COMPOSE_SERVER_TPL
+
+    server = yaml.safe_load(DOCKER_COMPOSE_SERVER_TPL.render())
+    assert server["services"]["httpserver"]["image"] == CADDY_IMAGE
+    app = get_yaml({}, ingress="cloudflare")
+    assert app["services"]["frontdoor"]["image"] == CADDY_IMAGE
+    assert re.fullmatch(r"caddy:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}", CADDY_IMAGE)
+
+
+def test_dozzle_uses_the_pinned_image():
+    from dallinger.command_line.docker_ssh import (
+        DOCKER_COMPOSE_SERVER_TPL,
+        DOZZLE_IMAGE,
+    )
+
+    server = yaml.safe_load(DOCKER_COMPOSE_SERVER_TPL.render())
+    dozzle = server["services"]["dozzle"]
+    assert dozzle["image"] == DOZZLE_IMAGE
+    assert re.fullmatch(
+        r"amir20/dozzle:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}", DOZZLE_IMAGE
+    )
+    assert {
+        "DOZZLE_ENABLE_SHELL=false",
+        "DOZZLE_ENABLE_ACTIONS=false",
+        "DOZZLE_AUTO_UPDATE=off",
+        "DOZZLE_AUTO_CLEANUP=off",
+        "DOZZLE_UPDATE_CONTAINERS=off",
+    } <= set(dozzle["environment"])
+
+
+def test_an_existing_cloudflare_app_keeps_the_postgres_version_of_its_data(capsys):
+    from dallinger.command_line.docker_ssh import _app_postgres_major
+
+    executor = mock.Mock()
+    executor.run.return_value = "12\n"
+    assert _app_postgres_major(executor, "myapp") == 12
+    assert "keeps running PostgreSQL 12" in capsys.readouterr().out
+    executor.run.return_value = ""
+    assert _app_postgres_major(executor, "newapp") == 18
+
+    postgres = get_yaml({}, ingress="cloudflare", postgres_major=12)["services"][
+        "postgresql"
+    ]
+    assert postgres["image"] == "postgres:12"
+    assert postgres["volumes"] == ["postgres_data:/var/lib/postgresql/data"]
+
+
+def test_start_services_replaces_an_old_postgres_container(capsys):
+    docker_cli = importlib.import_module("dallinger.command_line.docker")
+    inspect = mock.Mock(returncode=0, stdout="postgres:12 dallinger_postgres \n")
+    with mock.patch.object(docker_cli.subprocess, "run", return_value=inspect) as run:
+        assert docker_cli.replace_outdated_postgres_container() == "postgres:12"
+    assert [call.args[0] for call in run.call_args_list[1:]] == [
+        ["docker", "stop", "dallinger_postgres"],
+        ["docker", "rm", "--force", "dallinger_postgres"],
+    ]
+    assert "The old data stays in dallinger_postgres" in capsys.readouterr().out
+
+    inspect.stdout = "postgres:18-trixie dallinger_postgres18 \n"
+    with mock.patch.object(docker_cli.subprocess, "run", return_value=inspect) as run:
+        assert docker_cli.replace_outdated_postgres_container() is None
+    assert run.call_count == 1
 
 
 def test_compose_reads_the_database_password_from_the_app_env():
@@ -342,22 +524,38 @@ def test_compose_reads_the_database_password_from_the_app_env():
     database_url = result["services"]["web"]["environment"]["DATABASE_URL"]
     assert "${POSTGRES_PASSWORD}" in database_url
     assert (
-        "POSTGRESQL_PASSWORD=${POSTGRES_PASSWORD}"
+        "DB_PASSWORD=${POSTGRES_PASSWORD}"
         in (result["services"]["pgbouncer"]["environment"])
     )
 
 
+def test_pgbouncer_uses_the_pinned_image_and_its_settings():
+    from dallinger.command_line.docker_ssh import PGBOUNCER_IMAGE
+
+    pgbouncer = get_yaml({})["services"]["pgbouncer"]
+    assert pgbouncer["image"] == PGBOUNCER_IMAGE
+    assert re.fullmatch(
+        r"edoburu/pgbouncer:v\d+\.\d+\.\d+-p\d+@sha256:[0-9a-f]{64}", PGBOUNCER_IMAGE
+    )
+    assert pgbouncer["environment"] == [
+        "DB_HOST=postgresql",
+        "DB_NAME=dlgr-8c43a887",
+        "DB_USER=dlgr-8c43a887",
+        "DB_PASSWORD=${POSTGRES_PASSWORD}",
+        "AUTH_TYPE=scram-sha-256",
+        "POOL_MODE=transaction",
+        "MAX_CLIENT_CONN=10000",
+        "DEFAULT_POOL_SIZE=20",
+        "SERVER_IDLE_TIMEOUT=60",
+    ]
+    assert pgbouncer["healthcheck"]["test"] == ["CMD-SHELL", "nc -z 127.0.0.1 5432"]
+
+
 def test_pgbouncer_allows_more_connections_than_its_defaults():
     pgbouncer = get_yaml({}, ingress="cloudflare")["services"]["pgbouncer"]
-    assert "PGBOUNCER_MAX_CLIENT_CONN=10000" in pgbouncer["environment"]
-    assert "PGBOUNCER_DEFAULT_POOL_SIZE=80" in pgbouncer["environment"]
+    assert "MAX_CLIENT_CONN=10000" in pgbouncer["environment"]
+    assert "DEFAULT_POOL_SIZE=80" in pgbouncer["environment"]
     assert pgbouncer["ulimits"]["nofile"] == {"soft": 16384, "hard": 16384}
-
-
-def test_pgbouncer_keeps_a_small_pool_on_the_shared_postgres():
-    pgbouncer = get_yaml({}, ingress="classic")["services"]["pgbouncer"]
-    assert "PGBOUNCER_MAX_CLIENT_CONN=10000" in pgbouncer["environment"]
-    assert "PGBOUNCER_DEFAULT_POOL_SIZE=20" in pgbouncer["environment"]
 
 
 @pytest.mark.parametrize("n, shares", [(1, 102), (3, 34), (100, 2)])
@@ -1013,6 +1211,51 @@ def test_failing_remote_command_stops_spinner_before_error(monkeypatch, capsys):
     assert capsys.readouterr().out.startswith("<spinner cleared>\nError: exit code")
 
 
+@pytest.mark.parametrize(
+    "daemon_error",
+    [
+        "all predefined address pools have been fully subnetted",
+        "could not find an available, non-overlapping IPv4 address pool "
+        "among the defaults to assign to the network",
+    ],
+)
+def test_failing_network_creation_explains_exhausted_address_pools(
+    monkeypatch, capsys, daemon_error
+):
+    docker_ssh = importlib.import_module("dallinger.command_line.docker_ssh")
+
+    monkeypatch.setattr(docker_ssh, "get_connected_ssh_client", mock.Mock())
+    executor = docker_ssh.Executor("example.com")
+    error = (
+        f"failed to create network app_app: Error response from daemon: {daemon_error}"
+    )
+    monkeypatch.setattr(executor, "run_with_status", lambda cmd: (1, "", error))
+
+    with pytest.raises(docker_ssh.ExecuteException):
+        executor.run("docker compose up -d")
+    out = capsys.readouterr().out
+    assert "Docker on 'example.com' found no free address range" in out
+    assert '{"default-address-pools": [' in out
+    assert "merge the key into the settings" in out
+    assert "Don't run `docker network prune`" in out
+    assert "must not overlap any range in `ip route`" in out
+    assert "python3 -m json.tool" in out
+
+
+def test_other_failures_do_not_explain_address_pools(monkeypatch, capsys):
+    docker_ssh = importlib.import_module("dallinger.command_line.docker_ssh")
+
+    monkeypatch.setattr(docker_ssh, "get_connected_ssh_client", mock.Mock())
+    executor = docker_ssh.Executor("example.com")
+    monkeypatch.setattr(
+        executor, "run_with_status", lambda cmd: (1, "", "pull access denied")
+    )
+
+    with pytest.raises(docker_ssh.ExecuteException):
+        executor.run("docker compose up -d")
+    assert "default-address-pools" not in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("key_format", ["TraditionalOpenSSL", "OpenSSH"])
 def test_get_connected_ssh_client_rejects_dsa_key(tmp_path, monkeypatch, key_format):
     import click
@@ -1274,6 +1517,19 @@ def test_set_dozzle_password_skips_restart_when_not_running():
     docker_ssh.set_dozzle_password(executor, sftp, "secret-password")
 
     assert sftp.putfo.call_count == 2
+    uploaded = {
+        call.args[1]: call.args[0].getvalue() for call in sftp.putfo.call_args_list
+    }
+    users = json.loads(uploaded["dallinger/dozzle-users.yml"])
+    dallinger_user = users["users"]["dallinger"]
+    assert dallinger_user["roles"] == "download"
+    hashed = dallinger_user["password"]
+    # Dozzle 11 refuses to start unless a password hash is exactly 60
+    # characters, which is what bcrypt produces.
+    assert len(hashed) == 60
+    import bcrypt
+
+    assert bcrypt.checkpw(b"secret-password", hashed.encode())
     executor.restart_dozzle.assert_not_called()
 
 
@@ -1358,6 +1614,19 @@ def test_get_required_dallinger_version_prerelease_falls_back_to_latest(tmp_path
     requirements.write_text("dallinger==12.2.0a1\n")
 
     assert get_required_dallinger_version(str(tmp_path)) == LATEST_VERSION
+
+
+def test_get_base_image_tag_from_environment(tmp_path, monkeypatch):
+    from dallinger.docker.tools import get_base_image
+
+    monkeypatch.delenv("DALLINGER_BASE_IMAGE_TAG", raising=False)
+    (tmp_path / "requirements.txt").write_text("dallinger==13.0.0\n")
+    assert get_base_image(str(tmp_path)) == "ghcr.io/dallinger/dallinger:13.0.0"
+
+    monkeypatch.setenv("DALLINGER_BASE_IMAGE_TAG", "latest")
+    assert get_base_image(str(tmp_path), needs_chrome=True) == (
+        "ghcr.io/dallinger/dallinger-bot:latest"
+    )
 
 
 def test_get_required_dallinger_version_follows_includes_and_options(tmp_path):
@@ -1549,6 +1818,7 @@ def test_docker_ssh_server_teardown_runs_local_cleanup_after_ssh_timeout():
     from dallinger.pytest_docker_ssh import _teardown_docker_ssh_server
 
     container_name = "dallinger-ssh-target-pytest-test"
+    registry_container_name = "dallinger-ssh-registry-pytest-test"
     docker_data_volume = f"{container_name}-docker-data"
     tmp_root = Path("/tmp/fake-teardown-test")
 
@@ -1570,10 +1840,15 @@ def test_docker_ssh_server_teardown_runs_local_cleanup_after_ssh_timeout():
         mock.patch("shutil.rmtree"),
     ):
         _teardown_docker_ssh_server(
-            server, container_name, docker_data_volume, tmp_root
+            server,
+            container_name,
+            docker_data_volume,
+            tmp_root,
+            registry_container_name=registry_container_name,
         )
 
     assert ["docker", "rm", "-f", container_name] in run_command_calls
+    assert ["docker", "rm", "-fv", registry_container_name] in run_command_calls
     assert ["docker", "volume", "rm", "-f", docker_data_volume] in run_command_calls
     server.remove_server.assert_called_once()
 
@@ -1616,14 +1891,35 @@ def _docker(*args):
     return result.stdout.strip()
 
 
-def test_frontdoor_caddyfile_validates_on_caddy_2_10():
+def test_frontdoor_caddyfile_validates_on_the_pinned_caddy():
     import shutil
+
+    from dallinger.command_line.docker_ssh import CADDY_IMAGE
 
     if not shutil.which("docker"):
         pytest.skip("docker is required to validate the front-door Caddyfile")
     caddyfile = FRONTDOOR_CADDYFILE.resolve()
     _docker(
-        *("run", "--rm", "-v", f"{caddyfile}:/etc/caddy/Caddyfile:ro", "caddy:2.10.2"),
+        *("run", "--rm", "-v", f"{caddyfile}:/etc/caddy/Caddyfile:ro", CADDY_IMAGE),
+        *("caddy", "validate", "--config", "/etc/caddy/Caddyfile"),
+    )
+
+
+def test_server_caddyfile_validates_on_the_pinned_caddy(tmp_path):
+    from dallinger.command_line.docker_ssh import CADDY_IMAGE, CADDYFILE_SERVER
+
+    tls = "tls ops@example.org"
+    (tmp_path / "Caddyfile").write_text(
+        CADDYFILE_SERVER.format(host="lab.example.org", tls=tls)
+    )
+    (tmp_path / "caddy.d").mkdir()
+    (tmp_path / "caddy.d" / "demo").write_text(
+        f"demo.example.org {{\n    {tls}\n    reverse_proxy demo_web:5000\n}}"
+    )
+    (tmp_path / "root.d").mkdir()
+    (tmp_path / "root.d" / "home").write_text("reverse_proxy home_web:5000\n")
+    _docker(
+        *("run", "--rm", "-v", f"{tmp_path}:/etc/caddy:ro", CADDY_IMAGE),
         *("caddy", "validate", "--config", "/etc/caddy/Caddyfile"),
     )
 
@@ -1641,7 +1937,7 @@ def frontdoor(tmp_path):
     import urllib.error
     import urllib.request
 
-    from dallinger.command_line.docker_ssh import CONTROLLER_IMAGE
+    from dallinger.command_line.docker_ssh import CADDY_IMAGE, CONTROLLER_IMAGE
 
     if not shutil.which("docker"):
         pytest.skip("docker is required to exercise the front door")
@@ -1672,7 +1968,7 @@ def frontdoor(tmp_path):
             *("-e", "XDG_CONFIG_HOME=/state/caddy-config"),
             *("-e", "XDG_DATA_HOME=/state/caddy-data"),
             *("-v", f"{FRONTDOOR_CADDYFILE.resolve()}:/etc/caddy/Caddyfile:ro"),
-            "caddy:2.10.2",
+            CADDY_IMAGE,
         )
         listen = _docker("port", names[-1], "5000").splitlines()[0]
 

@@ -62,7 +62,10 @@ them from any other. A ``channel`` argument naming any of the four is refused.
 A connection which supplies a ``participant_id`` also receives any message sent
 to that participant with ``Experiment.publish_to_participants``, prefixed with
 the ``dallinger_direct`` channel name, whether or not it subscribed to a
-channel of its own.
+channel of its own. Such a connection goes through the same participant check
+as an experiment socket, described below, and is closed with ``1008`` or
+``1013`` in the same cases. A connection without a ``participant_id`` isn't
+checked.
 
 ``tolerance`` is accepted and ignored; it once capped delivery lag. Sending it
 raises no error and no deprecation warning, so existing client code needs no
@@ -70,8 +73,9 @@ change.
 
 ``channel`` is optional: a connection without one receives nothing, and can
 still send. ``scope`` is optional too, reported unaltered in the ``client``
-payload of every control channel event. A binary frame closes the connection
-with code ``1003``.
+payload of every control channel event. ``worker_id`` is reported there too,
+unverified, and only for a connection with a ``participant_id``. A binary
+frame closes the connection with code ``1003``.
 
 ::
 
@@ -104,9 +108,10 @@ it sends on the session's game channel go to the session, and to nothing else.
 
 An experiment socket can take a ``wait_for_game`` argument instead, naming the
 channel of one of the experiment's game types, for a page that doesn't know its
-session's id yet. The connection is sent the id of the newest running session of
-that game type with the participant as a player, as soon as it connects if there
-is one, or else when one starts. For a participant who plays several sessions of
+session's id yet. The connection is sent the id of the newest session of that
+game type with the participant as a player, as soon as it connects if there is
+one, or else when one starts or the participant is added to one. A session that
+has ended counts until an hour after its ending is saved. For a participant who plays several sessions of
 the game type, one after another, an ``after_session`` argument naming the
 session the page already has makes only newer sessions count. A
 ``wait_for_game`` that isn't a game type's channel, or that comes with a
@@ -153,7 +158,20 @@ also passed with the value True. This will create a failed Info on the node.
     POST /launch
 
 Initializes the experiment and opens recruitment. This route is
-automatically pinged by Dallinger.
+automatically pinged by Dallinger. Because it runs the experiment's setup and
+can open recruitment (publishing a study and spending money), it requires the
+dashboard credentials (``dashboard_user`` and ``dashboard_password``) with
+HTTP Basic authentication, and answers ``403`` without them. Dallinger's
+deploy commands send them for you. To launch by hand, for example::
+
+    curl -X POST -u "admin:<dashboard password>" https://<app host>/launch
+
+The route also answers ``403``, even with the credentials, to a request that a
+browser sends from another site's page, which it detects from the
+``Sec-Fetch-Site`` or ``Origin`` header. Browsers attach saved HTTP Basic
+credentials to cross-site form posts, so without this check another page could
+launch the experiment. Clients such as ``curl`` and ``requests`` send neither
+header and are not affected.
 
 ::
 
@@ -282,20 +300,6 @@ following experiment methods:
 ``add_node_to_network(node, network)``, and
 ``node_post_request(participant, node)``. Returns a JSON description of
 the created node as ``node``.
-
-::
-
-    POST /notifications
-    GET /notifications
-
-This is the route to which notifications from AWS are sent. It is also
-possible to send your own notifications to this route, thereby
-simulating notifications from AWS. Necessary arguments are
-``Event.1.EventType``, which can be ``AssignmentAccepted``,
-``AssignmentAbandoned``, ``AssignmentReturned`` or
-``AssignmentSubmitted``, and ``Event.1.AssignmentId``, which is the id
-of the relevant assignment. In addition, Dallinger uses a custom event
-type of ``NotificationMissing``.
 
 ::
 

@@ -1,3 +1,4 @@
+import hmac
 import json
 import logging
 import os
@@ -24,6 +25,7 @@ from flask.wrappers import Response
 from flask_login import UserMixin, current_user, login_required, login_user, logout_user
 from flask_login.utils import login_url as make_login_url
 from flask_wtf import FlaskForm
+from jinja2.utils import htmlsafe_json_dumps
 from pygtail import Pygtail
 from tzlocal import get_localzone
 from wtforms import BooleanField, HiddenField, PasswordField, StringField, SubmitField
@@ -265,8 +267,14 @@ dashboard_tabs = DashboardTabs(
 
 
 def load_user(userid):
+    """Return the admin user for a session's ``userid``.
+
+    ``None`` once the server has no dashboard password, so clearing it ends
+    existing sessions and remember-me cookies. In Codespaces,
+    ``load_user_from_request`` still logs the admin in.
+    """
     admin_user = current_app.config.get("ADMIN_USER")
-    if userid != admin_user.id:
+    if userid != admin_user.id or not admin_user.password:
         return
     return admin_user
 
@@ -278,17 +286,30 @@ def should_auto_authenticate():
     return is_running_in_codespaces()
 
 
+def is_admin_authorization(auth):
+    """Return True if HTTP Basic ``auth`` carries the dashboard admin's credentials.
+
+    False when the server has no dashboard password, so an empty password
+    never matches.
+    """
+    admin_user = current_app.config.get("ADMIN_USER")
+    if not (auth and admin_user and admin_user.password):
+        return False
+    username = (auth.username or "").encode()
+    password = (auth.password or "").encode()
+    # Compare both, so the time taken doesn't tell which one was wrong.
+    user_ok = hmac.compare_digest(username, str(admin_user.id).encode())
+    password_ok = hmac.compare_digest(password, str(admin_user.password).encode())
+    return user_ok and password_ok
+
+
 def load_user_from_request(request):
     admin_user = current_app.config.get("ADMIN_USER")
     if should_auto_authenticate():
         return admin_user
 
-    auth = request.authorization
-    if auth:
-        if auth["username"] != admin_user.id:
-            return
-        if auth["password"] == admin_user.password:
-            return admin_user
+    if is_admin_authorization(request.authorization):
+        return admin_user
     return
 
 
@@ -654,10 +675,12 @@ def dashboard_monitoring():
         "dashboard_monitor.html",
         title="Experiment Monitoring",
         panes=panes,
-        network_structure=json.dumps(network_structure, default=date_handler),
+        network_structure=htmlsafe_json_dumps(
+            network_structure, dumps=json.dumps, default=date_handler
+        ),
         net_roles=net_roles,
         net_ids=net_ids,
-        vis_options=json.dumps(vis_options),
+        vis_options=htmlsafe_json_dumps(vis_options, dumps=json.dumps),
     )
 
 
@@ -1076,11 +1099,21 @@ def dashboard_database():
     if polymorphic_identity == "None":
         polymorphic_identity = None
 
-    if table is None and polymorphic_identity is None:
+    if table is None:
+        if polymorphic_identity is not None:
+            abort(400, "Missing table parameter")
         table = "participant"
 
+    if table not in dallinger.db.Base.metadata.tables:
+        abort(404, f"Unknown table: {table}")
+
     if polymorphic_identity is not None:
-        cls = get_polymorphic_mapping(table)[polymorphic_identity]
+        cls = get_polymorphic_mapping(table).get(polymorphic_identity)
+        if cls is None:
+            abort(
+                404,
+                f"Unknown polymorphic identity for table {table}: {polymorphic_identity}",
+            )
         label = cls.__name__
     else:
         label = table.capitalize()
@@ -1216,8 +1249,8 @@ def dashboard_database():
         title=title,
         columns=columns,
         is_sandbox=is_sandbox,
-        datatables_options=json.dumps(
-            datatables_options, default=date_handler, indent=True
+        datatables_options=htmlsafe_json_dumps(
+            datatables_options, dumps=json.dumps, default=date_handler, indent=True
         ),
     )
 

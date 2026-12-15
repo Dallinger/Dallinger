@@ -15,6 +15,7 @@ from click.testing import CliRunner
 
 from dallinger.command_line.lib.cloudflare import CloudflareError, TunnelDeletion
 from dallinger.config import Configuration
+from dallinger.docker.postgres import POSTGRES_IMAGE
 from dallinger.docker.tools import docker_tag_from_experiment_id
 
 docker_ssh_module = importlib.import_module("dallinger.command_line.docker_ssh")
@@ -166,6 +167,11 @@ def test_root_domain_conflicts_ignore_cloudflare_apps():
         ("sandbox", "Logs", "the server's log viewer"),
         ("deploy", "caddy.d", "the server's Caddy configuration"),
         ("deploy", "root.d", "the server's Caddy configuration"),
+        (
+            "deploy",
+            "build-cache-leftovers",
+            "the server's list of leftover build cache",
+        ),
         ("deploy", "dallinger", "the server's shared services"),
         ("deploy", "Dal.linger", "the server's shared services"),
     ],
@@ -562,6 +568,16 @@ def test_get_apps_maps_running_and_inactive():
         docker_ssh_module.App(name="alpha", state="inactive"),
         docker_ssh_module.App(name="beta", state="running"),
     ]
+
+
+def test_get_apps_matches_running_apps_by_compose_project_name():
+    executor = FakeExecutor({"caddy.d": "My.App\n", "docker ps": "myapp\n"})
+    with (
+        mock.patch.object(docker_ssh_module, "_resolve_server_info", return_value={}),
+        mock.patch.object(docker_ssh_module, "_build_executor", return_value=executor),
+    ):
+        [app] = docker_ssh_module.get_apps("irrelevant")
+    assert (app.name, app.state) == ("My.App", "running")
 
 
 def test_select_running_app_returns_single(monkeypatch):
@@ -1157,6 +1173,76 @@ def test_docker_ssh_build_assembles_the_validated_source(
     assert build_image.call_args.kwargs["quiet"] is True
 
 
+class FakeBuildCacheListing:
+    """A Docker client whose ``/system/df`` returns ``listings`` in turn."""
+
+    def __init__(self, *listings):
+        self.listings, self.api = list(listings), self
+
+    def _url(self, path):
+        return path
+
+    def _get(self, url, params):
+        return {"BuildCache": self.listings.pop(0)}
+
+    def _result(self, response, json):
+        return response
+
+    def close(self):
+        pass
+
+
+@pytest.mark.parametrize("local_build", [False, True])
+def test_docker_ssh_build_records_its_build_cache_on_the_server(
+    tmp_path, monkeypatch, local_build
+):
+    pytest.importorskip("docker")
+    old = {"ID": "old", "CreatedAt": "2026-11-10T07:00:00Z"}
+    # The daemon trims trailing zeros, so "b" sorts first as a string.
+    new = [
+        {"ID": "b", "CreatedAt": "2026-11-10T08:00:00.1Z"},
+        {"ID": "a", "CreatedAt": "2026-11-10T08:00:00Z"},
+        # A prune without ``all`` can't remove it, so it isn't recorded.
+        {"ID": "dockerfile", "CreatedAt": "2026-11-10T07:30:00Z", "Type": "frontend"},
+    ]
+    client = FakeBuildCacheListing([old], [old, *new])
+    server = mock.Mock()
+    server.run.side_effect = lambda cmd: subprocess.run(
+        ["bash", "-c", cmd], env={"HOME": str(tmp_path)}, check=True
+    )
+    config = mock.Mock()
+    config.get.side_effect = lambda key, default=None: {
+        "id": "a" * 8,
+        "docker_image_base_name": "ghcr.io/lab/exp",
+    }.get(key)
+    monkeypatch.setattr(
+        docker_ssh_module, "CONFIGURED_HOSTS", {"test-server": {"host": "host"}}
+    )
+    with (
+        mock.patch.object(
+            docker_ssh_module, "setup_experiment", return_value=(None, tmp_path)
+        ),
+        mock.patch.object(docker_ssh_module, "ensure_remote_host_in_known_hosts"),
+        mock.patch.object(docker_ssh_module, "add_server_pem_to_ssh_agent"),
+        mock.patch.object(
+            docker_ssh_module, "_executor_for_server", return_value=server
+        ),
+        mock.patch("docker.from_env", return_value=client),
+        mock.patch("dallinger.docker.tools.build_image", return_value="built:image"),
+        mock.patch("dallinger.command_line.docker.push_image"),
+    ):
+        with docker_ssh_module._built_image(
+            config, mock.Mock(), None, "test-server", local_build, False, app="myapp"
+        ):
+            pass
+
+    record = tmp_path / "dallinger/myapp/build-cache-ids"
+    if local_build:
+        assert not record.exists()
+    else:
+        assert record.read_text() == "a\nb\n"
+
+
 def test_docker_ssh_local_build_pushes_without_reassembling(tmp_path):
     source = mock.Mock(deployment_plan=object())
     config = mock.Mock()
@@ -1210,10 +1296,10 @@ def test_experiment_image_from_compose_reads_web_not_infra_images():
     assert parsed == "ghcr.io/org/exp:aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
     assert parsed not in {
         "redis",
-        "postgres:12",
-        "caddy:2",
-        "docker.io/bitnamilegacy/pgbouncer:1.24.1",
-        "amir20/dozzle:v10.0.2",
+        POSTGRES_IMAGE,
+        docker_ssh_module.CADDY_IMAGE,
+        docker_ssh_module.PGBOUNCER_IMAGE,
+        docker_ssh_module.DOZZLE_IMAGE,
     }
 
 
@@ -1294,8 +1380,8 @@ def test_destroy_removes_unique_image_after_down_not_infra(monkeypatch, capsys):
     assert out.endswith("App myapp removed.\n")
     for forbidden in (
         "redis",
-        "postgres:12",
-        "caddy:2",
+        POSTGRES_IMAGE,
+        "caddy",
         "pgbouncer",
         "amir20/dozzle",
     ):
@@ -1824,7 +1910,8 @@ def test_remove_app_data_falls_back_to_a_root_container(tmp_path, capsys):
     finally:
         data.chmod(0o755)
     assert not (data / "demo").exists() and (data / "other").exists()
-    assert f"-v {data}:/data alpine:3.20 rm -rf /data/demo" in (
+    image = docker_ssh_module.CONTROLLER_IMAGE
+    assert f"-v {data}:/data {image} rm -rf /data/demo" in (
         (tmp_path / "docker-args").read_text()
     )
     assert "Deleted the folder ~/dallinger-data/demo.\n" in capsys.readouterr().out
@@ -2010,6 +2097,28 @@ def test_app_stack_keeps_secrets_out_of_the_compose_file():
     )
 
 
+def test_update_of_a_postgres_12_cloudflare_app_keeps_postgres_12():
+    sftp = mock.Mock()
+    docker_ssh_module._upload_app_stack(
+        sftp,
+        FakeExecutor({"PG_VERSION": "12\n"}),
+        {},
+        app="myapp",
+        server="s",
+        public_origin="https://myapp.example",
+        image_name="img",
+        ingress="cloudflare",
+        secrets={"POSTGRES_PASSWORD": "x"},
+    )
+    compose = next(
+        call.args[0].getvalue().decode()
+        for call in sftp.putfo.call_args_list
+        if call.args[1] == "dallinger/myapp/docker-compose.yml"
+    )
+    assert "image: postgres:12" in compose
+    assert "postgres_data:/var/lib/postgresql/data" in compose
+
+
 @pytest.mark.parametrize("auto_recruit, noticed", [("true", True), ("false", False)])
 def test_compose_environment_notes_idle_sleep_waits_for_auto_recruit(
     capsys, auto_recruit, noticed
@@ -2082,6 +2191,30 @@ def test_compose_environment_falls_back_to_num_dynos_worker(stub_config):
             stub_config, {}, "live", "uuid", "image:tag", "flask-key"
         )
     assert env["worker_processes"] == 3
+
+
+@pytest.mark.parametrize("option", [None, "", "pw"])
+def test_compose_environment_gets_the_dashboard_password(stub_config, option):
+    options = {} if option is None else {"dashboard_password": option}
+    options = docker_ssh_module._apply_config_options(stub_config, options)
+    env = docker_ssh_module._compose_environment(
+        stub_config, options, "live", "uuid", "image:tag", "flask-key"
+    )
+    password = env["dashboard_password"]
+    assert password == stub_config.get("dashboard_password")
+    assert password
+    if option:
+        assert password == option
+
+
+def test_compose_environment_gets_admin_for_an_empty_dashboard_user(stub_config):
+    options = docker_ssh_module._apply_config_options(
+        stub_config, {"dashboard_user": ""}
+    )
+    env = docker_ssh_module._compose_environment(
+        stub_config, options, "live", "uuid", "image:tag", "flask-key"
+    )
+    assert env["dashboard_user"] == "admin"
 
 
 def test_deploy_validates_config_options_before_deploying(monkeypatch):
@@ -2317,12 +2450,17 @@ def test_write_experiment_compose_env_reports_a_failed_chown(tmp_path, capsys):
     (tmp_path / "dallinger" / "demo").mkdir(parents=True)
     bin_dir = _fake_bin(tmp_path)
     for name in ("chown", "docker"):
-        (bin_dir / name).write_text("#!/bin/bash\nexit 1\n")
+        (bin_dir / name).write_text(
+            '#!/bin/bash\necho "$@" >> "$HOME/docker-args"\nexit 1\n'
+        )
         (bin_dir / name).chmod(0o755)
     docker_ssh_module._write_experiment_compose_env(
         LocalExecutor(tmp_path, bin_dir), "demo"
     )
     assert "Warning: could not chown" in capsys.readouterr().out
+    assert f"{docker_ssh_module.CONTROLLER_IMAGE} chown -R" in (
+        (tmp_path / "docker-args").read_text()
+    )
 
 
 def test_update_reads_back_the_secrets_deploy_wrote(tmp_path, monkeypatch):

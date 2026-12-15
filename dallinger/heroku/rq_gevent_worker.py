@@ -18,12 +18,22 @@ import signal
 import gevent
 import gevent.pool
 from rq import Worker
+from rq.defaults import DEFAULT_WORKER_TTL
 from rq.exceptions import DequeueTimeout, StopRequested
 from rq.job import JobStatus
 from rq.logutils import green, setup_loghandlers
 from rq.timeouts import BaseDeathPenalty, JobTimeoutException
 from rq.version import VERSION
 from rq.worker import WorkerStatus
+
+# Installing Dallinger with --no-deps (as local-wheel Docker builds do) skips
+# its RQ requirement, and under RQ 2 every job would fail inside its greenlet.
+if int(VERSION.split(".")[0]) < 3:
+    raise RuntimeError(
+        f"Dallinger's worker requires RQ 3, but RQ {VERSION} is installed. "
+        "Pin RQ 3 in the experiment's constraints.txt, for example by "
+        "regenerating it with `dallinger constraints generate`."
+    )
 
 
 class GeventDeathPenalty(BaseDeathPenalty):
@@ -60,6 +70,12 @@ class GeventWorker(Worker):
 
     def heartbeat(self, timeout=0, pipeline=None):
         connection = pipeline if pipeline is not None else self.connection
+        # Nothing renews the registration while the pool is full, so it must
+        # last as long as the running jobs may.
+        timeout = max(
+            [timeout or self.worker_ttl + 60]
+            + [self.get_heartbeat_ttl(c.job) for c in self.children]
+        )
         super(GeventWorker, self).heartbeat(timeout)
         connection.hset(self.key, "curr_pool_len", len(self.gevent_pool))
 
@@ -82,14 +98,20 @@ class GeventWorker(Worker):
 
                 self._stop_requested = True
                 self.gevent_pool.join()
-                if self.gevent_worker is not None:
+                # Once the loop has ended, the worker is unregistering
+                # itself, which must not be interrupted.
+                if self.gevent_worker is not None and self._in_work_loop:
                     self.gevent_worker.kill(StopRequested)
 
         gevent.signal_handler(signal.SIGINT, request_stop)
         gevent.signal_handler(signal.SIGTERM, request_stop)
 
-    def set_current_job_id(self, job_id, pipeline=None):
-        pass
+    def get_heartbeat_ttl(self, job, working_time=0.0):
+        # Nothing refreshes a greenlet's execution while its job runs, so
+        # the execution has to outlive the job's timeout, as in SimpleWorker.
+        if job.timeout == -1:
+            return DEFAULT_WORKER_TTL
+        return int(job.timeout or DEFAULT_WORKER_TTL) + 60
 
     def _work(self, burst=False, logging_level=logging.INFO):
         """Starts the work loop.
@@ -101,6 +123,7 @@ class GeventWorker(Worker):
         The return value indicates whether any jobs were processed.
         """
         setup_loghandlers(logging_level)
+        self._in_work_loop = False
         self._install_signal_handlers()
 
         self.did_perform_work = False
@@ -112,6 +135,7 @@ class GeventWorker(Worker):
         )
         self.set_state(WorkerStatus.STARTED)
 
+        self._in_work_loop = True
         try:
             while True:
                 try:
@@ -124,13 +148,7 @@ class GeventWorker(Worker):
                         self.log.info("Stopping on request.")
                         break
 
-                    try:
-                        worker_ttl = self.worker_ttl
-                    except AttributeError:
-                        # For back-compatibility with rq < 1.13.0
-                        worker_ttl = self.default_worker_ttl
-
-                    timeout = None if burst else max(1, worker_ttl - 60)
+                    timeout = None if burst else max(1, self.worker_ttl - 60)
 
                     result = self.dequeue_job_and_maintain_ttl(timeout)
                     if result is None and burst:
@@ -152,6 +170,11 @@ class GeventWorker(Worker):
                 self.execute_job(job, queue)
 
         finally:
+            self._in_work_loop = False
+            # A full pool makes the loop above notice a warm shutdown while
+            # its jobs still run; they must finish before the process exits.
+            # A cold shutdown has killed them already.
+            self.gevent_pool.join()
             if not self.is_horse:
                 self.register_death()
         return self.did_perform_work
@@ -179,7 +202,10 @@ class GeventWorker(Worker):
             if job.get_status() == JobStatus.FINISHED:
                 queue.enqueue_dependents(job)
 
-        child_greenlet = self.gevent_pool.spawn(self.perform_job, job, queue)
+        child_greenlet = self.gevent_pool.spawn(
+            self.perform_job, job, queue, self.prepare_execution(job)
+        )
+        child_greenlet.job = job
         child_greenlet.link(job_done)
         self.children.append(child_greenlet)
 
@@ -196,8 +222,10 @@ class GeventWorker(Worker):
 
             if self.gevent_pool.full():
                 self.set_state(WorkerStatus.BUSY)
-                self.log.warning(
-                    "RQ GEVENT worker greenlet pool empty current size %s",
+                # A single-job worker is full whenever it runs a job.
+                log = self.log.debug if self.gevent_pool.size == 1 else self.log.warning
+                log(
+                    "RQ GEVENT worker greenlet pool full, size %s",
                     self.gevent_pool.size,
                 )
 

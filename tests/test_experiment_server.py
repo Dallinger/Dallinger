@@ -1,7 +1,9 @@
+import base64
 import json
 from datetime import datetime
 from unittest import mock
 
+import flask
 import pytest
 
 from dallinger import db, models
@@ -104,6 +106,30 @@ class TestAppConfiguration:
 
         process_games.assert_called_once_with()
         on_sigterm.assert_called_once_with()
+
+    def test_when_ready_freezes_gc_after_experiment_hook(self, webapp):
+        from dallinger.experiment_server import gunicorn
+
+        events = []
+        arbiter = mock.Mock()
+
+        def fake_hook(name, arg):
+            events.append((name, arg))
+            return "hook-result"
+
+        with (
+            mock.patch.object(gunicorn, "experiment_hook", side_effect=fake_hook),
+            mock.patch.object(
+                gunicorn.gc, "collect", side_effect=lambda: events.append("collect")
+            ),
+            mock.patch.object(
+                gunicorn.gc, "freeze", side_effect=lambda: events.append("freeze")
+            ),
+        ):
+            result = gunicorn.when_ready(arbiter)
+
+        assert result == "hook-result"
+        assert events == [("gunicorn_when_ready", arbiter), "collect", "freeze"]
 
     @pytest.mark.timeout(10)
     def test_sigterm_runs_the_workers_handler_and_closes_the_sockets(self, webapp):
@@ -344,6 +370,24 @@ class TestWorkerComplete:
         )
         assert resp.status_code == 200
 
+    def test_experiment_can_refuse_with_its_own_response(self, a, webapp):
+        participant = a.participant()
+        with mock.patch(
+            "dallinger.experiment_server.experiment_server.Experiment"
+        ) as Experiment:
+            Experiment.return_value.check_worker_status.return_value = (
+                "Refused by the experiment",
+                403,
+            )
+            resp = webapp.post(
+                "/worker_complete", data={"participant_id": participant.id}
+            )
+
+        Experiment.return_value.check_worker_status.assert_called_once_with(participant)
+        Experiment.return_value.participant_task_completed.assert_not_called()
+        assert resp.status_code == 403
+        assert resp.data == b"Refused by the experiment"
+
     def test_sets_end_time(self, a, webapp, db_session):
         participant = a.participant()
         webapp.post("/worker_complete", data={"participant_id": participant.id})
@@ -408,6 +452,7 @@ class TestWorkerComplete:
         with mock.patch(
             "dallinger.experiment_server.experiment_server.Experiment"
         ) as Experiment:
+            Experiment.return_value.check_worker_status.return_value = None
             webapp.post(
                 "/worker_complete",
                 data={"participant_id": participant.id},
@@ -416,6 +461,7 @@ class TestWorkerComplete:
         Experiment.return_value.participant_task_completed.assert_called_once_with(
             participant
         )
+        assert Experiment.call_args_list.count(mock.call()) == 1
 
 
 @pytest.mark.usefixtures("experiment_dir")
@@ -530,7 +576,7 @@ class TestHandleError:
         assert notifi.details["feedback"] == "Some feedback"
 
     def test_looks_up_participant_from_assignment(self, a, webapp):
-        participant = a.participant()
+        participant = a.participant(worker_id="worker-x", assignment_id="assignment-x")
         assignment_id = participant.assignment_id
         participant_id = participant.id
         webapp.post("/handle-error", data={"assignment_id": assignment_id})
@@ -545,7 +591,7 @@ class TestHandleError:
         )
 
     def test_looks_up_participant_from_worker(self, a, webapp):
-        participant = a.participant()
+        participant = a.participant(worker_id="worker-x", assignment_id="assignment-x")
         assignment_id = participant.assignment_id
         participant_id = participant.id
         webapp.post("/handle-error", data={"worker_id": participant.worker_id})
@@ -560,7 +606,7 @@ class TestHandleError:
         )
 
     def test_looks_up_hit_in_request_data(self, a, webapp):
-        participant = a.participant()
+        participant = a.participant(worker_id="worker-x", assignment_id="assignment-x")
         assignment_id = participant.assignment_id
         worker_id = participant.worker_id
         hit_id = participant.hit_id
@@ -588,7 +634,7 @@ class TestHandleError:
         )
 
     def test_looks_up_hit_in_nested_request_data(self, a, webapp):
-        participant = a.participant()
+        participant = a.participant(worker_id="worker-x", assignment_id="assignment-x")
         assignment_id = participant.assignment_id
         worker_id = participant.worker_id
         hit_id = participant.hit_id
@@ -624,6 +670,74 @@ class TestHandleError:
         webapp.post("/handle-error", data={})
         mock_messenger.send.assert_called_once()
 
+    def test_completes_a_participant_whose_unique_id_a_strict_hook_requires(
+        self, a, webapp, db_session
+    ):
+        participant = a.participant(worker_id="worker-x", assignment_id="assignment-x")
+        with mock.patch(
+            "dallinger.experiment_server.experiment_server.Experiment"
+        ) as Experiment:
+            Experiment.return_value.check_worker_status.side_effect = lambda p: (
+                None
+                if flask.request.values.get("unique_id") == p.unique_id
+                else ("No", 403)
+            )
+            webapp.post(
+                "/handle-error",
+                data={"worker_id": "worker-x", "unique_id": "worker-x:assignment-x"},
+            )
+
+        assert db_session.merge(participant).end_time is not None
+
+    def test_prefers_the_assignment_to_a_repeat_workers_earlier_row(
+        self, a, webapp, db_session
+    ):
+        a.participant(worker_id="worker-x", assignment_id="assignment-1")
+        current = a.participant(worker_id="worker-x", assignment_id="assignment-2")
+        webapp.post(
+            "/handle-error",
+            data={"worker_id": "worker-x", "assignment_id": "assignment-2"},
+        )
+
+        assert db_session.merge(current).end_time is not None
+
+    def test_experiment_can_refuse_completing_the_participant(
+        self, a, webapp, db_session
+    ):
+        participant = a.participant()
+        with mock.patch(
+            "dallinger.experiment_server.experiment_server.Experiment"
+        ) as Experiment:
+            Experiment.return_value.check_worker_status.return_value = ("No", 403)
+            resp = webapp.post("/handle-error", data={"participant_id": participant.id})
+
+        assert resp.status_code == 200
+        assert db_session.merge(participant).end_time is None
+        assert models.Notification.query.one().event_type == "ExperimentError"
+
+
+@pytest.mark.usefixtures("experiment_dir", "db_session")
+@pytest.mark.slow
+class TestErrorPage:
+    @pytest.mark.parametrize(
+        "sent, shown",
+        [
+            ({}, False),
+            ({"worker_id": "worker-x"}, False),
+            ({"unique_id": "worker-x:assignment-x"}, True),
+            ({"worker_id": "worker-x", "assignment_id": "assignment-x"}, True),
+        ],
+    )
+    def test_shows_identifiers_only_to_a_request_that_sent_them(
+        self, a, webapp, sent, shown
+    ):
+        participant = a.participant(worker_id="worker-x", assignment_id="assignment-x")
+        resp = webapp.post(
+            "/error-page", data={"participant_id": participant.id, **sent}
+        )
+
+        assert ("assignment-x" in resp.text) == shown
+
 
 @pytest.mark.usefixtures("experiment_dir", "db_session")
 @pytest.mark.slow
@@ -641,6 +755,20 @@ class TestWorkerFailed:
     def test_with_valid_participant_id_returns_success(self, a, webapp):
         resp = webapp.get("/worker_failed?participant_id={}".format(a.participant().id))
         assert resp.status_code == 200
+
+    def test_experiment_can_refuse_with_its_own_response(self, a, webapp, db_session):
+        participant = a.participant()
+        with mock.patch(
+            "dallinger.experiment_server.experiment_server.Experiment"
+        ) as Experiment:
+            Experiment.return_value.check_worker_status.return_value = (
+                "Refused by the experiment",
+                403,
+            )
+            resp = webapp.get("/worker_failed?participant_id={}".format(participant.id))
+
+        assert resp.status_code == 403
+        assert db_session.merge(participant).end_time is None
 
     def test_sets_end_time(self, a, webapp, db_session):
         participant = a.participant()
@@ -1123,33 +1251,6 @@ class TestParticipantCreateRoute:
             )
 
 
-@pytest.mark.usefixtures("experiment_dir", "db_session")
-@pytest.mark.slow
-class TestAPINotificationRoute:
-    @pytest.fixture
-    def queue(self):
-        with mock.patch("dallinger.experiment_server.experiment_server.q") as q:
-            yield q
-
-    def test_parses_aws_rest_notification_and_queues_worker(self, webapp, queue):
-        from dallinger.experiment_server.experiment_server import worker_function
-
-        post_data = {
-            "Event.1.EventType": "some event type",
-            "Event.1.AssignmentId": "some assignment id",
-            "participant_id": "some participant id",
-        }
-
-        webapp.post("/notifications", data=post_data)
-
-        queue.enqueue.assert_called_once_with(
-            worker_function,
-            "some event type",
-            "some assignment id",
-            "some participant id",
-        )
-
-
 @pytest.mark.usefixtures("experiment_dir")
 @pytest.mark.slow
 class TestSummaryRoute:
@@ -1351,9 +1452,8 @@ class TestParticipantNodeCreationRoute:
 
         error_report = resp.data.decode("utf8")
         assert "Error type: /node POST, status = submitted" in error_report
-        assert "HIT id: h_id" in error_report
-        assert "Assignment id: a_id" in error_report
-        assert "Worker id: w_id" in error_report
+        assert "a_id" not in error_report
+        assert "w_id" not in error_report
 
     def test_no_network_for_participant_returns_error(self, a, db_session, webapp):
         with db.sessions_scope(commit=True) as session:
@@ -1843,9 +1943,87 @@ class TestTransformationPost:
         assert b"/transformation POST failed" in resp.data
 
 
-@pytest.mark.usefixtures("experiment_dir")
+@pytest.mark.usefixtures("experiment_dir", "dashboard_config")
 @pytest.mark.slow
 class TestLaunchRoute:
+    DEPLOYER = ("admin", "DUMBPASSWORD")
+
+    def post(self, webapp, credentials=DEPLOYER, **headers):
+        if credentials:
+            encoded = base64.b64encode(":".join(credentials).encode()).decode()
+            headers["Authorization"] = f"Basic {encoded}"
+        return webapp.post("/launch", headers=headers)
+
+    @pytest.mark.parametrize(
+        "credentials", [None, ("admin", "wrong"), ("intruder", "DUMBPASSWORD")]
+    )
+    def test_refuses_callers_without_the_dashboard_login(self, webapp, credentials):
+        with mock.patch(
+            "dallinger.experiment_server.experiment_server.Experiment"
+        ) as mock_class:
+            resp = self.post(webapp, credentials)
+        assert resp.status_code == 403
+        mock_class.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "headers",
+        [
+            {"Sec-Fetch-Site": "cross-site"},
+            {"Sec-Fetch-Site": "same-site"},
+            {"Origin": "https://attacker.example"},
+            {"Origin": "null"},
+        ],
+    )
+    def test_refuses_cross_site_browser_posts_with_the_login(self, webapp, headers):
+        assert self.post(webapp, **headers).status_code == 403
+
+    @pytest.mark.parametrize(
+        "headers",
+        [
+            {"Sec-Fetch-Site": "same-origin"},
+            {"Sec-Fetch-Site": "none"},
+            {"Origin": "http://localhost"},
+        ],
+    )
+    def test_allows_same_origin_browser_posts(self, webapp, headers):
+        assert self.post(webapp, **headers).status_code == 200
+
+    @pytest.mark.parametrize("password", ["pässwörd", "密码"])
+    def test_accepts_a_non_ascii_password(self, webapp, active_config, password):
+        active_config.extend({"dashboard_password": password})
+        assert self.post(webapp, ("admin", password)).status_code == 200
+
+    def test_empty_dashboard_user_means_admin(self, webapp, active_config):
+        active_config.extend({"dashboard_user": ""})
+        assert self.post(webapp).status_code == 200
+
+    @pytest.mark.parametrize(
+        "password, credentials", [("", ("admin", "")), ("DUMBPASSWORD", None)]
+    )
+    def test_codespaces_auto_login_does_not_authorize_a_launch(
+        self, webapp, active_config, password, credentials
+    ):
+        active_config.extend({"dashboard_password": password})
+        with mock.patch(
+            "dallinger.experiment_server.dashboard.is_running_in_codespaces",
+            return_value=True,
+        ):
+            resp = self.post(webapp, credentials)
+        assert resp.status_code == 403
+
+    def test_clearing_the_password_stops_authorizing_a_launch(
+        self, webapp, active_config
+    ):
+        assert self.post(webapp).status_code == 200
+        active_config.extend({"dashboard_password": ""})
+        assert self.post(webapp).status_code == 403
+        assert self.post(webapp, ("admin", "")).status_code == 403
+
+    def test_a_dashboard_session_does_not_authorize_a_launch(self, webapp_admin):
+        with webapp_admin.session_transaction() as session:
+            assert session["_user_id"] == "admin"
+        assert self.post(webapp_admin, credentials=None).status_code == 403
+
     def assert_launch_error(self, resp, message):
         assert resp.status_code == 500
         data = json.loads(resp.get_data())
@@ -1853,7 +2031,7 @@ class TestLaunchRoute:
         assert message in data["message"]
 
     def test_launch(self, webapp):
-        resp = webapp.post("/launch", data={})
+        resp = self.post(webapp)
         data = json.loads(resp.get_data())
         assert "recruitment_msg" in data
 
@@ -1862,18 +2040,20 @@ class TestLaunchRoute:
             "dallinger.experiment_server.experiment_server._config",
             side_effect=RuntimeError("config exploded"),
         ):
-            resp = webapp.post("/launch", data={})
+            resp = self.post(webapp)
 
         self.assert_launch_error(resp, "config exploded")
 
-    def test_launch_reports_protected_route_load_error(self, webapp):
+    def test_launch_reports_experiment_load_error(self, webapp):
         with mock.patch(
             "dallinger.experiment_server.experiment_server.Experiment",
-            side_effect=TypeError("unexpected keyword argument 'no_configure'"),
+            side_effect=TypeError("experiment exploded"),
         ):
-            resp = webapp.post("/launch", data={})
+            resp = self.post(webapp)
 
-        self.assert_launch_error(resp, "unexpected keyword argument 'no_configure'")
+        self.assert_launch_error(
+            resp, "Failed to load experiment in /launch: experiment exploded"
+        )
 
     def test_launch_reports_before_request_error(self, webapp):
         from dallinger.experiment_server import experiment_server
@@ -1882,7 +2062,7 @@ class TestLaunchRoute:
         mock_exp_klass.before_request.side_effect = RuntimeError("hook exploded")
         mock_exp_klass.after_request.side_effect = lambda request, response: response
         with mock.patch.object(experiment_server, "exp_klass", mock_exp_klass):
-            resp = webapp.post("/launch", data={})
+            resp = self.post(webapp)
 
         self.assert_launch_error(resp, "hook exploded")
 
@@ -1899,7 +2079,7 @@ class TestLaunchRoute:
                 "message": "a message",
             }
             mock_class.return_value = mock_exp
-            resp = webapp.post("/launch", data={})
+            resp = self.post(webapp)
         assert resp.status_code == 200
         mock_exp.recruiter.open_recruitment.assert_called()
 
@@ -1913,7 +2093,7 @@ class TestLaunchRoute:
                 "message": "Single recruitment link: x",
             }
             mock_class.return_value = mock_exp
-            resp = webapp.post("/launch", data={})
+            resp = self.post(webapp)
         message = json.loads(resp.get_data())["recruitment_msg"]
         assert message == "Additional details:\nSingle recruitment link: x"
 
@@ -1933,7 +2113,7 @@ class TestLaunchRoute:
             with mock.patch(
                 "dallinger.experiment_server.sockets.chat_backend"
             ) as mock_chat:
-                webapp.post("/launch", data={})
+                self.post(webapp)
                 # We should have subscribed the experiment to the specified
                 # channel and the experiment control channel.
                 assert mock_chat.subscribe.call_count == 2
@@ -1959,7 +2139,7 @@ class TestLaunchRoute:
             with mock.patch(
                 "dallinger.experiment_server.sockets.chat_backend"
             ) as mock_chat:
-                webapp.post("/launch", data={})
+                self.post(webapp)
                 assert mock_chat.subscribe.call_count == 0
 
 

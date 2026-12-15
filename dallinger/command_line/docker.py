@@ -28,10 +28,12 @@ from dallinger.command_line.utils import (
 )
 from dallinger.config import get_config
 from dallinger.deployment import handle_launch_data
+from dallinger.docker import postgres
 from dallinger.heroku.tools import HerokuApp
 from dallinger.utils import (
     GitClient,
     abspath_from_egg,
+    fill_dashboard_login,
     setup_experiment,
 )
 
@@ -98,24 +100,64 @@ def debug(verbose, bot, proxy, no_browsers=False, exp_config=None):
 def start_services():
     """Starts postgresql and redis services using docker"""
     os.system(
-        "docker run --rm -d --name dallinger_redis -p 6379:6379 -v dallinger_redis:/data redis redis-server --appendonly yes"
+        "docker run --rm -d --name dallinger_redis -p 6379:6379 -v dallinger_redis:/data redis redis-server --appendonly yes --save ''"
     )
+    replace_outdated_postgres_container()
+    mount = postgres.data_mount_path(postgres.POSTGRES_MAJOR)
     os.system(
-        "docker run --rm -d --name dallinger_postgres -p 5432:5432 -e POSTGRES_USER=dallinger -e POSTGRES_PASSWORD=dallinger -e POSTGRES_DB=dallinger -v dallinger_postgres:/var/lib/postgresql/data postgres:12 postgres -c jit=off"
+        f"docker run --rm -d --name {postgres.LOCAL_POSTGRES_CONTAINER} -p 5432:5432 -e POSTGRES_USER=dallinger -e POSTGRES_PASSWORD=dallinger -e POSTGRES_DB=dallinger -v {postgres.LOCAL_POSTGRES_VOLUME}:{mount} {postgres.POSTGRES_IMAGE} postgres -c jit=off"
     )
+
+
+def replace_outdated_postgres_container():
+    """Stop and remove a local Postgres container that runs a different image.
+
+    Its data stays in its own volume, which the new container doesn't mount.
+    Returns the image of the removed container, or None.
+    """
+    container = postgres.LOCAL_POSTGRES_CONTAINER
+    result = subprocess.run(
+        [
+            "docker",
+            "inspect",
+            "--format",
+            "{{.Config.Image}} {{range .Mounts}}{{.Name}} {{end}}",
+            container,
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0 or not result.stdout.strip():
+        return None
+    image, *volumes = result.stdout.split()
+    if image == postgres.POSTGRES_IMAGE:
+        return None
+    kept = ", ".join(volumes) or "its volume"
+    print(
+        f"Replacing the {container} container, which runs {image}, with "
+        f"{postgres.POSTGRES_IMAGE} on the new volume {postgres.LOCAL_POSTGRES_VOLUME}. "
+        f"The old data stays in {kept}; remove it with `docker volume rm` once "
+        "you no longer need it."
+    )
+    subprocess.run(["docker", "stop", container], capture_output=True)
+    subprocess.run(["docker", "rm", "--force", container], capture_output=True)
+    return image
 
 
 @docker.command()
 def stop_services():
     """Stops docker based postgresql and redis services"""
     os.system("docker stop dallinger_redis")
-    os.system("docker stop dallinger_postgres")
+    os.system(f"docker stop {postgres.LOCAL_POSTGRES_CONTAINER}")
 
 
 @docker.command()
 def remove_services_data():
     """Remove redis and postgresql data - restores a pristine environment"""
-    os.system("docker volume rm dallinger_redis dallinger_postgres")
+    # dallinger_postgres is the volume of the PostgreSQL 12 service.
+    os.system(
+        f"docker volume rm dallinger_redis dallinger_postgres {postgres.LOCAL_POSTGRES_VOLUME}"
+    )
 
 
 @docker.command()
@@ -256,8 +298,6 @@ REGISTRY_UNAUTHORIZED_HELP_TEXT = [
 def deploy_image(image_name, mode, config_options):
     """Deploy Heroku app using a docker image and MTurk."""
     config = get_config(load=True)
-    dashboard_user = config.get("dashboard_user", "admin")
-    dashboard_password = config.get("dashboard_password", secrets.token_urlsafe(8))
     dallinger_uid = str(uuid.uuid4())
     config_dict = {
         "AWS_ACCESS_KEY_ID": config.get("aws_access_key_id"),
@@ -269,13 +309,16 @@ def deploy_image(image_name, mode, config_options):
         "smtp_password": config.get("smtp_password"),
         "whimsical": config.get("whimsical"),
         "FLASK_SECRET_KEY": secrets.token_urlsafe(16),
-        "dashboard_user": dashboard_user,
-        "dashboard_password": dashboard_password,
+        "dashboard_user": config.get("dashboard_user", None),
+        "dashboard_password": config.get("dashboard_password", None),
         "mode": mode,
         "CREATOR": netrc.netrc().hosts["api.heroku.com"][0],
         "DALLINGER_UID": dallinger_uid,
     }
     config_dict.update(config_options)
+    fill_dashboard_login(config_dict)
+    dashboard_user = config_dict["dashboard_user"]
+    dashboard_password = config_dict["dashboard_password"]
     heroku_conn = Heroku3Client(session=requests.session())
     print(f"Creating Heroku app in {mode} mode")
     app_name = "dlgr-" + dallinger_uid.split("-")[0]
@@ -341,11 +384,16 @@ def deploy_image(image_name, mode, config_options):
 
     print("Launching the experiment...")
     app_url = f"https://{app_hostname}"
-    launch_data = handle_launch_data(f"{app_url}/launch", print, context="heroku")
+    launch_data = handle_launch_data(
+        f"{app_url}/launch",
+        print,
+        context="heroku",
+        auth=(dashboard_user, dashboard_password),
+    )
     print(launch_data.get("recruitment_msg"))
 
     print(
-        f"You can login to {app_url}/dashboard using this password {dashboard_password} and the username 'admin'"
+        f"You can login to {app_url}/dashboard using this password {dashboard_password} and the username '{dashboard_user}'"
     )
 
 
@@ -459,6 +507,7 @@ def deploy_heroku_docker(log, verbose=True, app=None, exp_config=None):
         "smtp_username": config["smtp_username"],
         "smtp_password": config["smtp_password"],
         "whimsical": config["whimsical"],
+        "dashboard_user": config["dashboard_user"],
         "dashboard_password": config["dashboard_password"],
         "FLASK_SECRET_KEY": codecs.encode(os.urandom(16), "hex").decode("ascii"),
         "docker_image_name": image_name,
@@ -508,7 +557,9 @@ def deploy_heroku_docker(log, verbose=True, app=None, exp_config=None):
     log("Launching the experiment on the remote server and starting recruitment...")
     launch_url = "{}/launch".format(heroku_app.url)
     log("Calling {}".format(launch_url), chevrons=False)
-    launch_data = handle_launch_data(launch_url, error=log, context="heroku")
+    launch_data = handle_launch_data(
+        launch_url, error=log, context="heroku", app_id=heroku_app_id
+    )
     result = {
         "app_name": heroku_app.name,
         "app_home": heroku_app.url,
@@ -540,8 +591,8 @@ def deploy_heroku_docker(log, verbose=True, app=None, exp_config=None):
     result = {
         "app_name": heroku_app.name,
         "app_home": heroku_app.url,
-        "dashboard_user": result["dashboard_user"],
-        "dashboard_password": result["dashboard_password"],
+        "dashboard_user": config["dashboard_user"],
+        "dashboard_password": config["dashboard_password"],
         "dashboard_url": "{}/dashboard/".format(heroku_app.url),
         # "recruitment_msg": launch_data.get("recruitment_msg", None),
     }

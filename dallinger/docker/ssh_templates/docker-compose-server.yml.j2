@@ -1,6 +1,6 @@
 services:
   postgresql:
-    image: postgres:12
+    image: {{ postgres_image }}
     command: postgres -c jit=off
     restart: unless-stopped
     environment:
@@ -8,19 +8,20 @@ services:
       POSTGRES_PASSWORD: dallinger
       POSTGRES_DB: dallinger
     volumes:
-      - dallinger_pg_data:/var/lib/postgresql/data
+      - dallinger_pg{{ postgres_major }}_data:{{ postgres_data_path }}
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER}"]
-      interval: 2s
+      interval: 30s
       timeout: 5s
-      retries: 15
+      retries: 3
       start_period: 300s
+      start_interval: 2s
     stop_grace_period: 60s
     networks:
       - dallinger
 
   httpserver:
-    image: caddy:2.10.2
+    image: {{ caddy_image }}
     restart: unless-stopped
     ports:
       - "80:80"
@@ -36,17 +37,25 @@ services:
   dozzle:
     container_name: dozzle
     restart: unless-stopped
-    image: amir20/dozzle:v10.0.2
+    image: {{ dozzle_image }}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./dozzle-users.yml:/data/users.yml
     environment:
       - DOZZLE_AUTH_PROVIDER=simple
+      # Dozzle's setup page lets the dallinger login change any of these that
+      # no variable sets. With the Docker socket, shell and actions reach every
+      # container on the server.
+      - DOZZLE_ENABLE_SHELL=false
+      - DOZZLE_ENABLE_ACTIONS=false
+      - DOZZLE_AUTO_UPDATE=off
+      - DOZZLE_AUTO_CLEANUP=off
+      - DOZZLE_UPDATE_CONTAINERS=off
     networks:
       - dallinger
 
 volumes:
-  dallinger_pg_data:
+  dallinger_pg{{ postgres_major }}_data:
   caddy_config:
   caddy_data:
 

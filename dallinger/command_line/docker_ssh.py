@@ -17,6 +17,7 @@ import warnings
 import zipfile
 from contextlib import ExitStack, contextmanager, redirect_stdout
 from dataclasses import dataclass
+from datetime import datetime
 from functools import wraps
 from getpass import getuser
 from io import BytesIO
@@ -48,6 +49,7 @@ from dallinger.config import ConfigSource, get_config
 from dallinger.data import bootstrap_db_from_zip, export_db_uri
 from dallinger.db import create_db_engine
 from dallinger.deployment import setup_experiment
+from dallinger.docker import postgres
 from dallinger.hibernation import STATE_HIBERNATING as HIBERNATING
 from dallinger.hibernation import STATE_WAKING as WAKING
 from dallinger.utils import (
@@ -57,6 +59,7 @@ from dallinger.utils import (
     JSON_LOGFILE,
     RED,
     abspath_from_egg,
+    fill_config_dashboard_login,
     print_bold,
 )
 
@@ -140,6 +143,7 @@ _SSH_TEMPLATE_ENV = Environment(
     ),
     autoescape=False,
 )
+_SSH_TEMPLATE_ENV.globals.update(postgres.template_vars())
 DOCKER_COMPOSE_EXP_TPL = _SSH_TEMPLATE_ENV.get_template(
     "docker-compose-experiment.yml.j2"
 )
@@ -170,6 +174,12 @@ def _read_pinned_image(name: str) -> str:
 
 CONTROLLER_IMAGE = _read_pinned_image("Dockerfile.controller")
 CLOUDFLARED_IMAGE = _read_pinned_image("Dockerfile.cloudflared")
+PGBOUNCER_IMAGE = _read_pinned_image("Dockerfile.pgbouncer")
+CADDY_IMAGE = _read_pinned_image("Dockerfile.caddy")
+DOZZLE_IMAGE = _read_pinned_image("Dockerfile.dozzle")
+DOCKER_COMPOSE_SERVER_TPL.globals.update(
+    postgres.template_vars(), caddy_image=CADDY_IMAGE, dozzle_image=DOZZLE_IMAGE
+)
 
 
 CADDYFILE_SERVER = """
@@ -387,7 +397,14 @@ def upgrade(host, contact_email, yes):
     a ``.bak`` copy of each file it replaces, adds a Dozzle login if there is
     none, and starts the shared Caddy, Postgres and Dozzle services. Services
     whose configuration changed are recreated, which briefly interrupts every
-    classic app on the server.
+    classic app on the server. On a server whose shared database is still on
+    PostgreSQL 12, it first copies every database into PostgreSQL 18. The
+    copy needs free disk space for about twice their size, and the classic
+    apps are stopped until it is done, which takes longer for larger databases.
+    It then seals the old volume by renaming its PG_VERSION file. If an older
+    Dallinger writes its compose file back afterwards, the shared Postgres
+    then fails to start, instead of running on the data from before the copy;
+    running this command again switches it back to PostgreSQL 18.
     Deploys never write these files. They are left read-only, so that an
     older Dallinger's deploy fails instead of rewriting them; if one did
     rewrite them, deploys stop until this command restores them.
@@ -711,12 +728,32 @@ def _older_dallinger_message(server, state):
     )
 
 
+def _dozzle_users_with_download_role(content):
+    """Limit Dallinger's generated Dozzle user to viewing and downloading logs."""
+    try:
+        data = json.loads(content)
+        user = data["users"]["dallinger"]
+    except (KeyError, TypeError, ValueError):
+        return content
+    if not isinstance(user, dict):
+        return content
+    roles = user.get("roles")
+    if roles is not None and (not isinstance(roles, str) or roles.strip()):
+        return content
+    user["roles"] = "download"
+    return json.dumps(data)
+
+
 def _write_server_files(server, server_info, *, replace, yes=True):
     """Write the shared classic-ingress files and start the shared services.
 
     Without ``replace``, a server that already has a server compose file is
     left alone. With it, changed files are listed and, unless ``yes``,
-    confirmed before they are replaced. The shared files are left read-only.
+    confirmed before they are replaced, and a shared database on an older
+    PostgreSQL is first copied into the current one while the running
+    classic apps are stopped (see
+    :mod:`dallinger.command_line.docker_ssh_postgres_upgrade`). The
+    shared files are left read-only.
     A server with an app called ``root.d`` is refused before anything is
     written. Returns whether the files were written.
     """
@@ -751,7 +788,18 @@ def _write_server_files(server, server_info, *, replace, yes=True):
         "dallinger/Caddyfile": CADDYFILE_SERVER.format(host=host, tls=tls),
     }
     current = {path: executor.run(f"cat ~/{path}", raise_=False) for path in files}
+    dozzle_users_path = "dallinger/dozzle-users.yml"
+    current_dozzle_users = executor.run(f"cat ~/{dozzle_users_path}", raise_=False)
+    restricted_dozzle_users = _dozzle_users_with_download_role(current_dozzle_users)
+    if restricted_dozzle_users != current_dozzle_users:
+        files[dozzle_users_path] = restricted_dozzle_users
+        current[dozzle_users_path] = current_dozzle_users
     changed = [path for path, content in files.items() if current[path] != content]
+    # Imported here because it imports this module.
+    from dallinger.command_line import docker_ssh_postgres_upgrade as pg_upgrade
+
+    # Checked even if the files are current: an undone copy leaves them so.
+    pg_copy = pg_upgrade.planned_copy(server, executor) if replace else None
     routes = _old_root_routes(executor, current["dallinger/Caddyfile"], host, tls)
     if replace and not changed and not routes:
         print(f"The shared classic-ingress files on {server} are up to date.")
@@ -784,37 +832,44 @@ def _write_server_files(server, server_info, *, replace, yes=True):
                 "Shared services whose configuration changed are recreated, which "
                 "briefly interrupts every classic app on the server."
             )
-        if not yes and not click.confirm("Continue?", default=False):
+    if pg_copy:
+        pg_copy.describe()
+    if ((changed and replace) or pg_copy) and not yes:
+        if not click.confirm("Continue?", default=False):
             raise click.Abort()
-    stamp = "$(date +%Y%m%dT%H%M%S)"
-    executor.run(
-        "mkdir -p ~/dallinger/caddy.d"
-        + "".join(f"; [ ! -f ~/{p} ] || cp ~/{p} ~/{p}.{stamp}.bak" for p in changed)
-    )
-    sftp = get_sftp(server_info["host"], user=server_info.get("user"))
-    with _unlocked_server_files(executor, lock=True):
-        # root.d marks the server as set up (see _rewritten_by_older_dallinger).
-        executor.run("mkdir -p ~/dallinger/root.d")
-        # Routes go before the Caddyfile that drops the old inline ones, so an
-        # interrupted run leaves the old Caddyfile for a retry to migrate.
-        for path, content in routes.items():
-            sftp.putfo(BytesIO(content.encode()), path)
-        for path in changed:
-            sftp.putfo(BytesIO(files[path].encode()), path)
-        if not executor.run(
-            "test -f ~/dallinger/dozzle-users.yml && echo yes", raise_=False
-        ):
-            dozzle_password = get_dotenv_values(executor).get("DOZZLE_PASSWORD")
-            if not dozzle_password:
-                dozzle_password = secrets.token_urlsafe(12)
-                print(
-                    f"Log viewer: {_logs_url(server_info)} (user = dallinger, "
-                    f"password = {dozzle_password}). Change the password with "
-                    "`dallinger docker-ssh set-dozzle-password`."
-                )
-            set_dozzle_password(executor, sftp, dozzle_password)
-    print("Starting the shared Caddy, Postgres and Dozzle services.")
-    _start_server_services(executor)
+    with pg_upgrade.copied_shared_postgres(executor, server, pg_copy) as switch_to_copy:
+        stamp = "$(date +%Y%m%dT%H%M%S)"
+        executor.run(
+            "mkdir -p ~/dallinger/caddy.d"
+            + "".join(
+                f"; [ ! -f ~/{p} ] || cp ~/{p} ~/{p}.{stamp}.bak" for p in changed
+            )
+        )
+        sftp = get_sftp(server_info["host"], user=server_info.get("user"))
+        with _unlocked_server_files(executor, lock=True):
+            # root.d marks the server as set up (see _rewritten_by_older_dallinger).
+            executor.run("mkdir -p ~/dallinger/root.d")
+            # Routes go before the Caddyfile that drops the old inline ones, so an
+            # interrupted run leaves the old Caddyfile for a retry to migrate.
+            for path, content in routes.items():
+                sftp.putfo(BytesIO(content.encode()), path)
+            for path in changed:
+                sftp.putfo(BytesIO(files[path].encode()), path)
+            if not executor.run(
+                "test -f ~/dallinger/dozzle-users.yml && echo yes", raise_=False
+            ):
+                dozzle_password = get_dotenv_values(executor).get("DOZZLE_PASSWORD")
+                if not dozzle_password:
+                    dozzle_password = secrets.token_urlsafe(12)
+                    print(
+                        f"Log viewer: {_logs_url(server_info)} (user = dallinger, "
+                        f"password = {dozzle_password}). Change the password with "
+                        "`dallinger docker-ssh set-dozzle-password`."
+                    )
+                set_dozzle_password(executor, sftp, dozzle_password)
+        print("Starting the shared Caddy, Postgres and Dozzle services.")
+        switch_to_copy()
+        _start_server_services(executor)
     # A just-recreated Caddy may not answer its admin API yet.
     print("Reloading Caddy config file")
     executor.run(
@@ -1152,7 +1207,7 @@ option_deploy_delete_data_command = click.option(
 
 
 # Names the server already uses, mapped to what uses them: subdomains it
-# serves (see CADDYFILE_SERVER), directories beside the app directories in
+# serves (see CADDYFILE_SERVER), files and directories beside the app ones in
 # ~/dallinger, and the Compose project of the shared stack (SERVER_COMPOSE),
 # which Compose names after ~/dallinger.
 SERVER_COMPOSE_PROJECT = "dallinger"
@@ -1160,6 +1215,7 @@ RESERVED_APP_NAMES = {
     "logs": "the server's log viewer",
     "caddy.d": "the server's Caddy configuration",
     "root.d": "the server's Caddy configuration",
+    "build-cache-leftovers": "the server's list of leftover build cache",
     SERVER_COMPOSE_PROJECT: "the server's shared services",
 }
 
@@ -1937,10 +1993,18 @@ def _upload_app_stack(
     # The JSON log is bind-mounted as a file, so it must exist before Compose starts.
     executor.run(f"mkdir -p dallinger/{app} && touch dallinger/{app}/{JSON_LOGFILE}")
     run_as_ssh_user = _image_runs_as_ssh_user(executor, image_name)
+    postgres_major = None
+    if ingress == INGRESS_CLOUDFLARE:
+        postgres_major = _app_postgres_major(executor, app)
     sftp.putfo(
         BytesIO(
             get_docker_compose_yml(
-                cfg, app, image_name, ingress, run_as_ssh_user=run_as_ssh_user
+                cfg,
+                app,
+                image_name,
+                ingress,
+                run_as_ssh_user=run_as_ssh_user,
+                postgres_major=postgres_major,
             ).encode()
         ),
         f"dallinger/{app}/docker-compose.yml",
@@ -1965,6 +2029,36 @@ def _upload_app_stack(
         ),
     )
     return previous_image
+
+
+def _app_postgres_major(executor, app):
+    """Return the PostgreSQL major version to run for a Cloudflare app's database.
+
+    An update reuses the app's database volume, which only opens in the
+    version that created it. A new deploy has removed any volume left under
+    the app's name, so it gets :data:`dallinger.docker.postgres.POSTGRES_MAJOR`.
+    """
+    volume = f"{_compose_project(app)}_postgres_data"
+    major = _volume_major(executor, volume)
+    if major is None or major == postgres.POSTGRES_MAJOR:
+        return postgres.POSTGRES_MAJOR
+    print(
+        f"The database volume {volume} was created by PostgreSQL {major}, "
+        f"so {app} keeps running PostgreSQL {major}."
+    )
+    return major
+
+
+def _volume_major(executor, volume):
+    """Return the PostgreSQL major version of ``volume``, or None if it has no data.
+
+    Fails rather than guess, because a wrong guess starts an empty database.
+    """
+    output = executor.run(postgres.volume_major_command(volume))
+    try:
+        return postgres.parse_major(output)
+    except ValueError as e:
+        raise click.ClickException(f"{volume}: {e}. Nothing was changed.")
 
 
 def _remove_replaced_image(executor, app, previous_image, image_name):
@@ -2234,7 +2328,10 @@ def check_deploy_credentials(server=None, ingress=None, config_options=None):
 def _apply_config_options(config, config_options):
     """Apply ``-c`` options to ``config``, expanding ``file:`` values.
 
-    Returns the options keyed by their canonical config names.
+    Also fills in an empty dashboard login (see ``fill_dashboard_login``),
+    in both ``config`` and the options, so the web container gets the
+    password that the deploy prints and sends to ``/launch``. Returns the
+    options keyed by their canonical config names.
     """
     config_options = {
         config.canonical_key(key): value
@@ -2246,6 +2343,8 @@ def _apply_config_options(config, config_options):
         raise click.ClickException(
             f"Could not read {exc.filename}: {exc.strerror}"
         ) from exc
+    login = fill_config_dashboard_login(config)
+    config_options.update({key: login[key] for key in login if key in config_options})
     return config_options
 
 
@@ -2515,7 +2614,8 @@ def _built_image(
     ``push_build``. ``app`` is the deployed app name, which names the image
     when ``docker_image_base_name`` is unset. With ``remove_for_app``, the id
     of the new app the image is for, an image built here is removed again if
-    the block raises (see ``_remove_aborted_build``).
+    the block raises (see ``_remove_aborted_build``); if the build or the
+    block raises, the user is told how to remove the build cache it left.
     """
     from dallinger.command_line.docker import push_image
     from dallinger.docker.tools import (
@@ -2546,16 +2646,23 @@ def _built_image(
             experiment_files=experiment_files,
             quiet=True,
         )
-        image_name = build_image(
-            tmp_dir,
-            image_base_name(config, app, _PUSH_OPTIONS if push_build else None),
-            out=Output(),
-            image_tag=docker_tag_from_experiment_id(config.get("id")),
-            quiet=True,
-        )
-        built_image = image_name
-
+        cache_before = None if local_build else _build_cache_ids_or_none(docker_client)
+        built_image, cache_recorded = None, False
         try:
+            try:
+                built_image = build_image(
+                    tmp_dir,
+                    image_base_name(config, app, _PUSH_OPTIONS if push_build else None),
+                    out=Output(),
+                    image_tag=docker_tag_from_experiment_id(config.get("id")),
+                    quiet=True,
+                )
+            finally:
+                if cache_before is not None:
+                    cache_recorded = _record_build_cache(
+                        docker_client, server, app, cache_before
+                    )
+
             remote_build = not local_build
             if remote_build and not push_build:
                 # If built remotely and not pushing, the image is only on the remote daemon.
@@ -2564,16 +2671,23 @@ def _built_image(
                 logging.getLogger(__name__).debug(
                     "Image %s built remotely, skipping push to registry "
                     "because --push-build was not selected.",
-                    image_name,
+                    built_image,
                 )
+                image_name = built_image
             else:
                 # If it's a local build, or if it's a remote build and push_build, then push.
-                image_name = push_image(image_name)
+                image_name = push_image(built_image)
             yield image_name
         except BaseException:
-            if remove_for_app:
+            if remove_for_app and built_image:
                 _remove_aborted_build(
                     docker_client, built_image, server, local_build, remove_for_app
+                )
+            # The cache is kept, so that a retry builds faster.
+            if remove_for_app and cache_recorded:
+                print(
+                    f"`dallinger docker-ssh destroy --server {server} --app "
+                    f"{remove_for_app}` removes the build cache this deploy left."
                 )
             raise
 
@@ -2612,6 +2726,163 @@ def _remove_aborted_build(docker_client, image_name, server, local_build, app):
             print(f"Kept the image {image_name} built for this deploy: {exc}")
     else:
         print(f"Removed the image {image_name} built for this deploy.")
+
+
+# Lists the build cache records that the app's builds on the server created;
+# destroy prunes them. Build cache records carry no image labels, so this is
+# how they are told apart from other apps' caches.
+BUILD_CACHE_IDS_FILE = "build-cache-ids"
+# Lists the recorded build cache records that a destroy couldn't remove,
+# because an image or another app's build still used them. Each destroy tries
+# them again.
+BUILD_CACHE_LEFTOVERS = "build-cache-leftovers"
+
+
+def _build_cache_ids(docker_client):
+    """Return the ids of the daemon's build cache records, oldest first.
+
+    ``frontend`` and ``internal`` records, such as the ``docker/dockerfile``
+    frontend that the default Dockerfile's ``# syntax=`` line pulls, are left
+    out: a prune without ``all`` never removes them, and other apps' builds
+    use them.
+    """
+    api = docker_client.api
+    # docker-py's ``APIClient.df`` takes no parameters, hence the private
+    # calls. ``type`` limits the listing to the build cache (API 1.42), rather
+    # than also measuring every volume; older daemons ignore it.
+    response = api._result(
+        api._get(api._url("/system/df"), params={"type": "build-cache"}), True
+    )
+    # Parsed, because the daemon trims trailing zeros from the fraction.
+    records = sorted(
+        response.get("BuildCache") or [],
+        key=lambda r: datetime.fromisoformat(r["CreatedAt"]),
+    )
+    return [
+        record["ID"]
+        for record in records
+        if record.get("Type") not in ("frontend", "internal")
+    ]
+
+
+def _build_cache_ids_or_none(docker_client):
+    """Return the build cache ids, or None with a warning if they can't be listed."""
+    try:
+        return _build_cache_ids(docker_client)
+    except Exception as exc:
+        print(
+            f"Warning: could not list the server's build cache, so destroy won't "
+            f"remove the cache of this build: {exc}"
+        )
+        return None
+
+
+def _record_build_cache(docker_client, server, app, before):
+    """Add the build cache records created since ``before`` to the app's list.
+
+    The list is kept across updates, whose builds reuse earlier records. A
+    build on the server at the same time can add its records too; pruning
+    those only makes that build's next run slower. Returns whether the app
+    has any recorded build cache, including from earlier attempts.
+    """
+    try:
+        before = set(before)
+        new = [i for i in _build_cache_ids(docker_client) if i not in before]
+        app_dir = f"~/dallinger/{quote(app)}"
+        executor = _executor_for_server(server)
+        if new:
+            executor.run(
+                f"mkdir -p {app_dir} && printf '%s\\n' {' '.join(map(quote, new))} "
+                f">> {app_dir}/{BUILD_CACHE_IDS_FILE}"
+            )
+            return True
+        return bool(
+            executor.run(
+                f"[ -s {app_dir}/{BUILD_CACHE_IDS_FILE} ] && echo Yes", raise_=False
+            )
+        )
+    except Exception as exc:
+        print(
+            f"Warning: could not record the build cache of {app}, so destroy "
+            f"won't remove it: {exc}"
+        )
+        return False
+
+
+def _format_bytes(size):
+    """Format a byte count such as ``820 MB`` or ``6.1 GB``."""
+    if size < 1e6:
+        return "< 1 MB"
+    return f"{size / 1e9:.1f} GB" if size >= 1e9 else f"{size / 1e6:.0f} MB"
+
+
+def _prune_app_build_cache(executor, app, server):
+    """Remove the unused build cache recorded for ``app`` and earlier destroys.
+
+    What stays is kept in the server's ``build-cache-leftovers`` list.
+    Returns False if that list couldn't be written.
+    """
+    leftovers_file = f"~/dallinger/{BUILD_CACHE_LEFTOVERS}"
+    own, leftovers = (
+        set((executor.run(f"cat {path} 2>/dev/null", raise_=False) or "").split())
+        for path in (f"~/dallinger/{quote(app)}/{BUILD_CACHE_IDS_FILE}", leftovers_file)
+    )
+    recorded = own | leftovers
+    if not recorded:
+        return True
+    removed, freed = set(), 0
+    try:
+        with _image_docker_client(server, local_build=False) as docker_client:
+            # A prune without ``all`` skips records that an existing image
+            # shares, which keeps the cache of other apps' images. A record
+            # can't go while a newer one built on it exists, so the newest go
+            # first. The daemon takes one ``id`` per call and matches it as a
+            # regular expression, hence the anchors.
+            for cache_id in reversed(_build_cache_ids(docker_client)):
+                if cache_id not in recorded:
+                    continue
+                try:
+                    result = docker_client.api.prune_builds(
+                        filters={"id": f"^{re.escape(cache_id)}$"}
+                    )
+                except Exception as exc:
+                    print(f"Warning: could not remove build cache {cache_id}: {exc}")
+                    continue
+                removed.update(result.get("CachesDeleted") or [])
+                freed += result.get("SpaceReclaimed") or 0
+            remaining = [i for i in _build_cache_ids(docker_client) if i in recorded]
+    except Exception as exc:
+        print(
+            f"Warning: could not remove the build cache of {app}: {exc}\n"
+            "`docker builder du` on the server shows the build cache."
+        )
+        remaining = sorted(recorded - removed)
+    if remaining:
+        # App names start with a letter or digit, so no app takes this name.
+        # ``mv`` would move the file into a directory of that name; ``mv -T``,
+        # which wouldn't, is GNU-only, and as the name is reserved the gap
+        # between the check and ``mv`` is acceptable.
+        written = executor.run(
+            f"tmp=$(mktemp ~/dallinger/.{BUILD_CACHE_LEFTOVERS}.XXXXXX) && "
+            f"{{ printf '%s\\n' {' '.join(map(quote, remaining))} > \"$tmp\" "
+            f'&& [ ! -d {leftovers_file} ] && mv -f "$tmp" {leftovers_file} '
+            '&& echo Yes || { rm -f "$tmp"; false; }; }',
+            raise_=False,
+        )
+        if not written:
+            print(
+                f"Warning: could not write {leftovers_file} on the server, so a "
+                f"later destroy may not remove this build cache: {' '.join(remaining)}"
+            )
+    else:
+        written = True
+        executor.run(f"rm -f {leftovers_file}", raise_=False)
+    if removed:
+        sources = [f"the build cache of {app}"] if removed & own else []
+        if removed - own:
+            sources.append("build cache left by earlier destroys")
+        print(f"Removed {' and '.join(sources)} ({_format_bytes(freed)}).")
+    return bool(written)
 
 
 def _report_ssh_failures(f):
@@ -2812,6 +3083,8 @@ def set_dozzle_password(executor, sftp, new_password):
                 "name": "Dallinger",
                 "password": hashed,
                 "email": "dallinger@example.com",
+                # Dozzle treats an omitted role as every role.
+                "roles": "download",
             }
         }
     }
@@ -2835,8 +3108,9 @@ def _start_server_services(executor):
     # only on it keeps a crash-looping Caddy or Dozzle from blocking deploys.
     # coreutils `timeout` replaces `--wait-timeout`, which needs Compose 2.17.
     # The limit must exceed the worst case of docker-compose-server.yml.j2's
-    # healthcheck: a 300 s start_period, then 15 retries that each cost the
-    # 2 s interval plus the 5 s timeout when pg_isready hangs (405 s).
+    # healthcheck: a 300 s start_period (plus up to 5 s if a probe starts just
+    # before it ends), then 3 retries that each cost the 30 s interval plus
+    # the 5 s timeout when pg_isready hangs (~410 s).
     limit = 420
     executor.run(
         f"timeout {limit} {SERVER_COMPOSE} up -d --wait postgresql"
@@ -3051,9 +3325,8 @@ def _deploy_in_mode(
         remove_for_app=None if update else experiment_id,
         image_usable=image_usable,
     ) as image_name:
-        # Read after the build, which sets a dashboard password if config has none.
-        dashboard_user = config.get("dashboard_user", "admin")
-        dashboard_password = config.get("dashboard_password", secrets.token_urlsafe(8))
+        dashboard_user = config.get("dashboard_user")
+        dashboard_password = config.get("dashboard_password")
 
         if cloudflare_settings is not None:
             return _deploy_cloudflare_in_mode(
@@ -3376,8 +3649,9 @@ def _deploy_cloudflare_in_mode(
         )
     except Exception:
         if tunnel["tunnel_id"] != own_tunnel_id:
-            # Nothing on the server records this new tunnel, so no later
-            # deploy or destroy could find it.
+            # A saved tunnel id would let destroy find this new tunnel, but
+            # the install may have failed before saving it, and an app whose
+            # token is missing can't use the tunnel anyway.
             print("Deleting the new Cloudflare tunnel, which could not be recorded.")
             delete_experiment_tunnel(
                 account_id=settings["account_id"],
@@ -3613,7 +3887,7 @@ def get_apps(server):
         public_origin = manifest.public_origin if manifest else None
         if app_name in parked:
             state = parked[app_name]
-        elif app_name in running_projects:
+        elif _compose_project(app_name) in running_projects:
             state = "running"
         else:
             state = "inactive"
@@ -4152,7 +4426,7 @@ def _remove_app_data(executor, app):
         'if [ -L "$p" ]; then kind="symlink $(readlink "$p")"; '
         'elif [ -e "$p" ]; then kind=dir; else echo absent; exit 0; fi; '
         'rm -rf "$p" 2>/dev/null || '
-        'docker run --rm -v "$parent:/data" alpine:3.20 rm -rf "/data/$app"; '
+        f'docker run --rm -v "$parent:/data" {quote(CONTROLLER_IMAGE)} rm -rf "/data/$app"; '
         'if [ -e "$p" ] || [ -L "$p" ]; then echo failed; '
         'else echo "removed $kind"; fi'
     )
@@ -4242,24 +4516,31 @@ def destroy(
         raise_=False,
     )
     # A Cloudflare deploy that failed after creating its tunnel leaves only
-    # the connector token behind.
-    tunnel_token_exists = executor.run(
-        f"test -f ~/dallinger/{quoted_app}/secrets/cloudflare-tunnel-token && echo Yes",
+    # the tunnel id and connector token behind.
+    tunnel_files_exist = executor.run(
+        f"test -f ~/dallinger/{quoted_app}/secrets/cloudflare-tunnel-id -o "
+        f"-f ~/dallinger/{quoted_app}/secrets/cloudflare-tunnel-token && echo Yes",
         raise_=False,
     )
-    deployed = caddy_config_exists or docker_compose_exists or tunnel_token_exists
+    deployed = caddy_config_exists or docker_compose_exists or tunnel_files_exist
+    # A new deploy that failed after its build leaves the build cache record.
+    failed_build = not deployed and executor.run(
+        f"test -f ~/dallinger/{quoted_app}/{BUILD_CACHE_IDS_FILE} && echo Yes",
+        raise_=False,
+    )
+    present = deployed or failed_build
     manifest = _load_remote_manifests(executor, [app]).get(app) if deployed else None
     if manifest:
         ingress = manifest.ingress
-    elif tunnel_token_exists:
+    elif tunnel_files_exist:
         ingress = INGRESS_CLOUDFLARE
     else:
         ingress = INGRESS_CLASSIC
     data = _experiment_data(executor, app, cloudflare=ingress == INGRESS_CLOUDFLARE)
-    if not deployed and not data and remove_data:
+    if not present and not data and remove_data:
         print(f"Nothing left to delete for {app} on {ssh_host}.")
         return
-    if not deployed:
+    if not present:
         print(f"App {app} is not deployed.")
         if not data:
             print(f"No experiment data of {app} is left on {ssh_host}.")
@@ -4303,6 +4584,14 @@ def destroy(
             ingress,
             keep_image=keep_image,
         )
+    elif failed_build:
+        if _prune_app_build_cache(executor, app, server):
+            _remove_failed_deploy_folder(executor, app)
+        else:
+            print(
+                f"Left ~/dallinger/{app} on the server, so that destroying {app} "
+                "again retries removing its build cache."
+            )
     delete_again = (
         delete_data_command
         or f"dallinger docker-ssh destroy --app {app} --server {server} --remove-data"
@@ -4320,10 +4609,41 @@ def destroy(
             f"A new deploy of {app} without --update deletes its database and "
             f"volumes, but reuses ~/dallinger-data/{app}."
         )
-        if not deployed:
+        if not present:
             raise click.ClickException(
                 f"App {app} is not deployed, so nothing was destroyed."
             )
+
+
+def _remove_failed_deploy_folder(executor, app):
+    """Remove the app's folder if it holds only files a failed deploy leaves.
+
+    Anything else, such as a Compose file that a retry wrote meanwhile, keeps
+    the whole folder, so this never removes the files of a live app.
+    """
+    app_dir = f"~/dallinger/{quote(app)}"
+    outcome = (
+        executor.run(
+            f'd={app_dir}; if [ ! -d "$d" ]; then echo Gone; '
+            f'elif [ -n "$(ls -A "$d" | grep -vxE \'{BUILD_CACHE_IDS_FILE}|'
+            f"{re.escape(JSON_LOGFILE)}|secrets')\" ] || "
+            '[ -n "$(ls -A "$d/secrets" 2>/dev/null)" ]; then echo Kept; '
+            'else { [ ! -e "$d/secrets" ] || rmdir "$d/secrets"; } && '
+            f'rm -f "$d/{BUILD_CACHE_IDS_FILE}" "$d/{JSON_LOGFILE}" && rmdir "$d" '
+            "&& echo Removed; fi",
+            raise_=False,
+        )
+        or ""
+    ).strip()
+    if outcome == "Removed":
+        print(f"Removed the folder of {app} left by a failed deploy.")
+    elif outcome == "Kept":
+        print(
+            f"Left {app_dir} on the server, as it holds more than a failed "
+            "deploy leaves."
+        )
+    elif outcome != "Gone":
+        print(f"Warning: could not remove {app_dir} on the server.")
 
 
 def _tear_down_app(
@@ -4331,7 +4651,8 @@ def _tear_down_app(
 ):
     """Stop and remove a deployed app, keeping its data volumes and folder.
 
-    Its image is removed too unless another app uses it or it is ``keep_image``.
+    Its image is removed too unless another app uses it or it is ``keep_image``,
+    and so is the unused build cache its builds on the server recorded.
     """
     quoted_app = quote(app)
 
@@ -4382,6 +4703,7 @@ def _tear_down_app(
             raise click.Abort()
     if experiment_image != keep_image:
         remove_unshared_experiment_image(executor, experiment_image, except_app=app)
+    _prune_app_build_cache(executor, app, server)
     executor.run(f"rm -rf ~/dallinger/{quoted_app}/")
     print(f"App {app} removed.")
 
@@ -4666,7 +4988,7 @@ def _connect_ssh_client(host, user=None) -> paramiko.SSHClient:
         raise click.ClickException(
             f"The server_pem key at {pem_path} is a DSA key, which Dallinger "
             "can no longer use. Replace it with an Ed25519, RSA, or ECDSA key: "
-            "https://dallinger.readthedocs.io/en/latest/docker_support.html"
+            "https://dallinger.readthedocs.io/latest/docker_support.html"
             "#replacing-a-dsa-key"
         )
     client = paramiko.SSHClient()
@@ -4839,6 +5161,8 @@ class Executor:
             if _is_remote_disk_full_error(stdout, stderr, compose_logs):
                 print(get_remote_disk_full_guidance(self.host))
                 self.offer_safe_disk_cleanup()
+            if _is_address_pools_exhausted_error(stdout, stderr):
+                print(get_address_pools_exhausted_guidance(self.host))
             raise ExecuteException(
                 f"An error occurred when running the following command on the remote server: \n{cmd}"
             )
@@ -5014,8 +5338,13 @@ def get_docker_compose_yml(
     ingress: str = INGRESS_CLASSIC,
     *,
     run_as_ssh_user: bool = True,
+    postgres_major: int | None = None,
 ) -> str:
-    """Render an app's docker-compose.yml. Secrets come from the app's ``.env``."""
+    """Render an app's docker-compose.yml. Secrets come from the app's ``.env``.
+
+    ``postgres_major`` selects the PostgreSQL version of a Cloudflare app's
+    own database; it defaults to the current one.
+    """
     from dallinger.docker.tools import worker_cpu_shares
 
     docker_volumes = config.get("docker_volumes", "")
@@ -5041,8 +5370,11 @@ def get_docker_compose_yml(
         idle_minutes=idle_minutes,
         controller_image=CONTROLLER_IMAGE,
         cloudflared_image=CLOUDFLARED_IMAGE,
+        pgbouncer_image=PGBOUNCER_IMAGE,
+        caddy_image=CADDY_IMAGE,
         compose_project=_compose_project(experiment_id),
         run_as_ssh_user=run_as_ssh_user,
+        **postgres.template_vars(postgres_major or postgres.POSTGRES_MAJOR),
     )
 
 
@@ -5143,8 +5475,8 @@ def _write_experiment_compose_env(executor, experiment_id, docker_volumes=""):
 
     Older docker-ssh deploys left data dirs owned by root, so each dir from
     ``_remote_bind_mount_dirs`` is chowned recursively, falling back to a root
-    ``alpine:3.20`` container. If that fails too, warn rather than abort: a
-    fresh dir is still created as the SSH user.
+    container of the controller image. If that fails too, warn rather than
+    abort: a fresh dir is still created as the SSH user.
     """
     app = quote(experiment_id)
     dirs = " ".join(_remote_bind_mount_dirs(docker_volumes, experiment_id))
@@ -5160,7 +5492,7 @@ def _write_experiment_compose_env(executor, experiment_id, docker_volumes=""):
         '  if chown -R "$uid:$gid" "$d" 2>/dev/null; then '
         "    :; "
         '  elif docker run --rm -v "$d:$d" '
-        'alpine:3.20 chown -R "$uid:$gid" "$d"; then '
+        f'{quote(CONTROLLER_IMAGE)} chown -R "$uid:$gid" "$d"; then '
         "    :; "
         "  else "
         '    echo "Warning: could not chown $d for $app; '
@@ -5357,6 +5689,49 @@ def get_remote_disk_full_guidance(host):
         "",
     ]
     return "\n".join(guidance)
+
+
+ADDRESS_POOLS_EXHAUSTED_MARKERS = (
+    "all predefined address pools have been fully subnetted",
+    "could not find an available, non-overlapping ipv4 address pool",
+)
+
+
+def _is_address_pools_exhausted_error(*outputs):
+    output = "\n".join(str(chunk) for chunk in outputs if chunk).lower()
+    return any(marker in output for marker in ADDRESS_POOLS_EXHAUSTED_MARKERS)
+
+
+def get_address_pools_exhausted_guidance(host):
+    """Explain how to free or add Docker network address space on ``host``."""
+    return f"""
+Docker on '{host}' found no free address range for a new network. Either its
+pools are used up (each Dallinger app needs one network, and the default
+pools allow only about 30 per server, counting every project on it), or its
+default ranges overlap the server's own routes, for example a VPN's.
+If `docker network ls` lists about 30 networks, the pools are used up;
+otherwise look in `ip route` for routes, other than Docker's `br-` ones,
+inside 172.16.0.0/12 or 192.168.0.0/16.
+- Don't run `docker network prune`: it also removes the networks of fully
+  stopped apps and of other users' stopped Compose projects, which then fail
+  to start. Remove a network with `docker network rm <name>` only if its
+  project is gone.
+- To fix either cause, give Docker other subnets in /etc/docker/daemon.json.
+  Create the file with this content, or merge the key into the settings
+  already in it (replacing the file would drop them):
+    {{"default-address-pools": [{{"base": "10.200.0.0/16", "size": 24}}]}}
+  The base must not overlap any range in `ip route`, the server's LAN, its
+  VPNs or the addresses users connect from: Docker skips subnets that overlap
+  a route and won't start if none is left, and other overlaps cut those
+  machines off, including over SSH.
+  Docker also won't start if the file is
+  invalid, so check it with `sudo dockerd --validate` (Docker 23 or later) or
+  `sudo python3 -m json.tool /etc/docker/daemon.json`,
+  then run `sudo systemctl restart docker`. The restart stops every container
+  on the server, and those without a restart policy stay stopped, so agree a
+  time with its other users. See "Docker network address pools" in
+  Dallinger's Docker documentation.
+"""
 
 
 class ExecuteException(Exception):
