@@ -372,7 +372,7 @@ pluggy==1.7.0
     #   tox
 pre-commit==4.7.0
     # via dallinger
-prometheus-client==0.26.0
+prometheus-client==0.27.0
     # via jupyter-server
 prompt-toolkit==3.0.53
     # via
