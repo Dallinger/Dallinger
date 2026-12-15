@@ -126,6 +126,8 @@
 
 ### Updated
 
+- Updated JavaScript development dependencies, including `webpack` 5.113.0
+  and `webpack-cli` 7.3.3.
 - Updated Python dependencies.
 
 ## [v13.1.0](https://github.com/dallinger/dallinger/tree/v13.1.0) (2026-11-13)
@@ -1857,13 +1859,6 @@ Each item is described in full under the sections below.
   including `immutable` 3.8.4 for `browser-sync`. `npm audit` still reports
   `deepmerge` (no patched release yet) and `resp-modifier`, which needs
   `minimatch` 3 and only runs in the `npm run dev` proxy.
-
-### Removed
-
-- Removed the Vagrant development environment (``Vagrantfile`` and the Vagrant
-  setup documentation). It targeted Ubuntu 16.04, Python 3.6, and PostgreSQL
-  9.5 and could not install current Dallinger. Use a normal install or Docker
-  instead.
 - Updated Python dependencies (regenerated `requirements.txt`,
   `dev-requirements.txt`, and `constraints.txt`; bumped the ruff pre-commit
   hook to v0.17.3). Runtime updates include WTForms 3.3.2, certifi
