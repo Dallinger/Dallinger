@@ -1,5 +1,7 @@
 # Changelog
 
+## [Unreleased]
+
 ## [v13.2.0](https://github.com/dallinger/dallinger/tree/v13.2.0) (2026-12-15)
 
 ### Migration Notes
