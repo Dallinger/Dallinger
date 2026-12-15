@@ -2,6 +2,7 @@ import base64
 import json
 import re
 import subprocess
+import sys
 from importlib import import_module
 from pathlib import Path
 
@@ -30,6 +31,8 @@ def test_deploy_prebuilt_image(tmp_path, monkeypatch, mode, failure):
     }
     monkeypatch.setattr(module, "get_config", lambda **kwargs: config)
     monkeypatch.setattr(module.heroku, "auth_token", lambda: "cli-token")
+    # Heroku builds the image remotely; this command must work without the SDK.
+    monkeypatch.setitem(sys.modules, "docker", None)
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
     remote = tmp_path / "heroku.git"
     subprocess.check_call(["git", "init", "--bare", "--quiet", remote])
@@ -107,8 +110,9 @@ def test_deploy_prebuilt_image(tmp_path, monkeypatch, mode, failure):
         monkeypatch.setattr(module, "HEROKU_ADDON_TIMEOUT", 0)
 
     result = CliRunner().invoke(
-        module.deploy_image,
+        module.docker,
         [
+            "deploy-image",
             "--image",
             image,
             *([] if mode == "sandbox" else ["--live"]),

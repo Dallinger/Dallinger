@@ -98,12 +98,12 @@
 
 ### Fixed
 
-- Fresh installs no longer fail to import Dallinger when `six` is absent.
-  `dallinger docker deploy-image` now uses the Heroku CLI and Platform API
-  instead of `heroku3`. New deployments use Heroku Key-Value Store in place
-  of Redis To Go. Use Heroku CLI 11.15 or later and run `heroku login`
-  before deploying. Existing apps and the source-based Docker deploy
-  commands are unchanged.
+- `dallinger docker deploy-image` now uses the Heroku CLI and Platform API
+  instead of `heroku3`, removing the need for a direct `six` dependency. The
+  command accepts `--image` without running Docker locally and provisions
+  Heroku Key-Value Store in place of Redis To Go. Use Heroku CLI 11.15 or later
+  and run `heroku login` before deploying. Existing apps and source-based
+  Docker deploys are unchanged.
 - A worker whose jobs fill its pool stays registered with RQ for as long as
   those jobs may run. Before, its registration could lapse after the worker
   TTL plus 60 seconds, so a long job's worker disappeared from RQ's list of
@@ -125,6 +125,10 @@
   movement stalled or jumped. The reloader now scans in a thread of gevent's
   thread pool, and the server makes `psycopg2` cooperative with gevent, as
   gunicorn's workers already do.
+
+### Updated
+
+- Updated Python dependencies.
 
 ## [v13.1.0](https://github.com/dallinger/dallinger/tree/v13.1.0) (2026-11-13)
 

@@ -50,8 +50,13 @@ HEROKU_ADDON_TIMEOUT = 600
 
 
 @click.group()
-def docker():
+@click.pass_context
+def docker(ctx):
     """Use docker for local debug and deployment."""
+    if ctx.invoked_subcommand == "deploy-image":
+        # Heroku builds the image remotely; there is no local Docker work.
+        return
+
     import docker
 
     try:
