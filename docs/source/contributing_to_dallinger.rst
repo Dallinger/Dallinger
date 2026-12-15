@@ -68,20 +68,32 @@ Dallinger's dev requirements stay put. Commit the changes with::
    increment versions again (see next step) and the release has problems, you'll
    find yourself in an unnecessarily confusing situation.
 
-8. Create a new branch (``increment-master-version``), and bump the
-version to the next `minor` alpha version::
+8. Once both PyPI and ghcr have published successfully, update your local
+   ``master``::
 
-    git checkout -b increment-master-version
-    bumpversion minor
-    git commit -a -m "Bump version on master branch post-release"
-    git push --set-upstream origin increment-master-version
+       git checkout master && git pull --no-rebase --ff-only
 
-.. note::
+   Check that it matches ``origin/master`` and the five version files show
+   the just-published version. Bump to the next minor alpha::
 
-    In case the ``increment-master-version`` branch already exists locally from a previous Dallinger release, you would first need to delete it with::
+       bumpversion minor --allow-dirty
 
-        git br -d increment-master-version
+   Restore ``## [Unreleased]`` at the top of ``CHANGELOG.md`` if missing.
+   Stage the five version files and changelog, then review the diff::
 
-You'll then need to open a PR for approval and get the ``increment-master-version`` branch merged as soon as possible, e.g. before merging in new feature branches.
+       git add .bumpversion.cfg CHANGELOG.md dallinger/version.py \
+           demos/requirements.txt demos/pyproject.toml pyproject.toml
+       git diff --cached --check && git diff --cached
+
+   If all five version files agree on the new alpha and the staged diff
+   contains only the bump and changelog heading, commit and push as a
+   repository admin::
+
+       git commit -m "Bump version on master branch post-release" \
+           && git push origin master
+
+   This push starts normal ``master`` CI without a separate pull request.
+   If ``master`` advanced, reapply the bump on the new tip and verify it again.
+   Do not force-push. If branch protection blocks the push, use a pull request.
 
 The new Dallinger release should now be published on PyPi (https://pypi.org/project/dallinger/).

@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The `/release` workflow now verifies the post-release alpha bump locally
+  and pushes it directly to `master` after publication. A separate bump
+  pull request is no longer needed; normal CI runs after the push.
+
 ## [v13.2.0](https://github.com/dallinger/dallinger/tree/v13.2.0) (2026-12-15)
 
 ### Migration Notes

@@ -111,12 +111,11 @@ commit that landed during the wait. The tag fires
 [`.github/workflows/deploy.yml`](../../../.github/workflows/deploy.yml)
 (PyPI + ghcr). PyPI versions can only be yanked, never overwritten.
 
-When that tag's Release workflow is green, run the post-release alpha
-bump automatically (including `--force-with-lease` on
-`increment-master-version` and opening its PR). When that PR's CI is
-green, merge it automatically and `git checkout master && git pull`.
-Do not wait for a second confirmation, and do not wait for the GitHub
-Release artifact.
+Once the tag's Release workflow succeeds and PyPI is live, verify the
+post-release alpha bump and push it directly to `master`
+([step 11](#11-wait-for-the-tag-pipeline-then-bump-master)).
+The merge approval also covers this bookkeeping push. Do not wait
+for another confirmation or for the GitHub Release artifact.
 
 ## 1. Pre-flight
 
@@ -483,74 +482,51 @@ Confirm the page is live (`https://pypi.org/project/dallinger/X.Y.Z/`
 returns 200). If the tag pipeline fails, stop and report it; do not bump
 `master`.
 
-Then bump `master` to the next minor alpha (`12.3.0` → `12.4.0a1`).
-`bumpversion minor` after a patch on `master` also yields the next
-minor alpha (e.g. `12.2.1` → `12.3.0a1`).
+Then bump `master` to the next minor alpha (e.g. `12.3.0` or `12.3.1`
+→ `12.4.0a1`) in a separate commit after the stable tag.
 
 ```bash
-git checkout master && git pull
-git branch -D increment-master-version 2>/dev/null || true
-git checkout -b increment-master-version
+git checkout master && git pull --no-rebase --ff-only \
+    && test "$(git rev-parse HEAD)" = "$(git rev-parse origin/master)"
+```
 
+Start from the remote `master` tip so you don't push unrelated local
+commits. If the pull would overwrite unrelated edits, stash only those
+paths and restore them after the pull. Check that the five version files
+still read `X.Y.Z`. On a retry, reuse an existing verified bump commit;
+if `origin/master` already contains the bump and `## [Unreleased]`, the
+step is complete.
+
+```bash
 source .venv/bin/activate
 bumpversion minor --allow-dirty
 ```
 
-`--allow-dirty` is needed when unrelated local files (e.g. skill edits)
-are present. Do not commit those files.
-
-Restore `## [Unreleased]` at the top of `CHANGELOG.md`:
-
-```markdown
-# Changelog
-
-## [Unreleased]
-
-## [vX.Y.Z]...
-```
+Restore `## [Unreleased]` below `# Changelog` if it is missing, preserving
+any entries already there. Stage only the bookkeeping files:
 
 ```bash
 git add .bumpversion.cfg CHANGELOG.md dallinger/version.py \
         demos/requirements.txt demos/pyproject.toml pyproject.toml
-git commit -m "Bump version on master branch post-release"
-git fetch origin increment-master-version \
-&& tip="$(git rev-parse origin/increment-master-version)" \
-&& git log -1 --oneline "$tip" \
-&& test "$(git log -1 --format='%s' "$tip")" = "Bump version on master branch post-release" \
-&& git merge-base --is-ancestor "$tip" master \
-&& git push --force-with-lease="refs/heads/increment-master-version:${tip}" \
-    --set-upstream origin increment-master-version
+git diff --cached --check && git diff --cached
 ```
 
-Fetch immediately before the push. `$tip` must be the previous cycle's
-post-bump commit, and that commit must already be on `master`. The
-`test` and ancestor check enforce both. The push leases that exact
-SHA, so a newer remote update after the fetch is rejected. If either
-check fails, stop. Do not force-push over other work on that branch.
+Verify that all five version files have the same expected alpha and
+that the diff contains only the version bump and any `[Unreleased]`
+heading restoration. Leave the released changelog and constraints
+unchanged. Commit and push using a Git credential that can push
+directly to `master` (repository admins are exempt from the PR rule):
 
 ```bash
-gh pr create --base master --head increment-master-version \
-    --title "Bump version on master branch post-release" \
-    --body "Post-release version bump after vX.Y.Z."
+git commit -m "Bump version on master branch post-release" \
+    && git push origin master \
+    && git status -sb
 ```
 
-Watch that PR's `ci` workflow. When it is green, merge immediately
-the same way as [8. Merge](#8-merge) (`--merge --admin`; this PR is
-bookkeeping and has no separate merge checkpoint). Then update the
-local checkout:
-
-```bash
-gh pr merge <pr-number> --merge --admin
-git checkout master && git pull
-git log -1 --oneline
-```
-
-If `git pull` refuses because of unstaged local files, stash only those
-paths, pull, then restore the stash. Confirm `HEAD` is the post-bump
-merge and the version files read the next alpha (e.g. `12.4.0a1`).
-
-Do not leave `increment-master-version` unmerged: new feature work must
-see `[Unreleased]` and the alpha version.
+The normal push runs `master` CI; there is no separate bump PR or CI
+wait before pushing. If `master` advanced, reapply the bump on the new
+tip and verify again. Never force-push. If branch protection rejects
+the direct push, use the normal PR process for the bump.
 
 ## Naming conventions
 
@@ -561,7 +537,6 @@ see `[Unreleased]` and the alpha version.
 | GitHub Release title | `X.Y.Z` (no `v`) | `12.2.0` |
 | Release PR title | `Release X.Y.Z` | `Release 12.2.0` |
 | Release PR label | `release` | |
-| Post-bump branch | `increment-master-version` | |
 | Version-bump commit | `Bump version to X.Y.Z` | |
 | Constraints commit | `Update demos' constraints` | |
 | Post-bump commit | `Bump version on master branch post-release` | |
@@ -576,9 +551,6 @@ see `[Unreleased]` and the alpha version.
 - **PyPI "File already exists"**: that version is already on PyPI. Yank if
   needed and cut `X.Y.Z+1`.
 - **`gh auth status` shows token invalid**: `gh auth login -h github.com`.
-- **Stale `increment-master-version`**: delete it locally. Fetch the
-  remote branch and confirm it is still the previous post-bump commit
-  before `--force-with-lease`.
 - **`the base branch policy prohibits the merge`**: `master` requires
   one review. After CI is green, `gh pr merge <pr-number> --merge --admin`.
   Do not squash. If the tool runner blocks `--admin`, retry that same
