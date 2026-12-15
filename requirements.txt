@@ -69,8 +69,6 @@ gunicorn==27.0.1
     # via dallinger
 h11==0.16.0
     # via wsproto
-heroku3==5.2.1
-    # via dallinger
 honcho==2.0.0
     # via dallinger
 idna==3.20
@@ -138,7 +136,6 @@ python-dateutil==2.9.0.post0
     # via
     #   botocore
     #   croniter
-    #   heroku3
 python-json-logger==4.2.0
     # via dallinger
 redis==8.1.0
@@ -146,9 +143,7 @@ redis==8.1.0
     #   dallinger
     #   rq
 requests==2.34.2
-    # via
-    #   dallinger
-    #   heroku3
+    # via dallinger
 rich==15.0.0
     # via dallinger
 rq==3.0.0

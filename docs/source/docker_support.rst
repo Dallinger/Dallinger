@@ -133,8 +133,16 @@ way guarantees that it will always resolve to the same image, byte for byte.
 Deploying an experiment on Heroku
 *********************************
 
-Given a docker image from a public repository Dallinger can deploy the same code in a repeatable fashion.
-To deploy the image generated in the previous step using MTurk in sandbox mode run:
+Given a public ``linux/amd64`` Docker image, Dallinger can deploy the same code repeatedly.
+Install the `Heroku CLI <https://devcenter.heroku.com/articles/heroku-cli>`__
+(version 11.15 or later) and run ``heroku login`` before deploying.
+The command creates a new app and provisions Heroku Postgres, Heroku Key-Value
+Store, and Papertrail. Check the ``database_size`` and ``redis_size`` plans in
+your local Dallinger configuration (such as ``~/.dallingerconfig``), since
+those plans determine the add-on charges. Heroku supplies ``DATABASE_URL``
+and ``REDIS_URL`` for the new app.
+
+To deploy the image generated in the previous step using MTurk in sandbox mode, run:
 
 .. code-block:: shell
 
@@ -142,7 +150,7 @@ To deploy the image generated in the previous step using MTurk in sandbox mode r
 
 .. note::
 
-    The ``dallinger docker deploy`` command is similar, but requires the user to be in an experiment directoy.
+    The ``dallinger docker deploy`` command is similar, but requires the user to be in an experiment directory.
 
     When using ``dallinger docker deploy-image`` an experiment directory is not necessary; only an image name.
 

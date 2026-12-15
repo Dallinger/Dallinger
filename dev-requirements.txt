@@ -150,8 +150,6 @@ h11==0.16.0
     # via
     #   httpcore
     #   wsproto
-heroku3==5.2.1
-    # via dallinger
 honcho==2.0.0
     # via dallinger
 httpcore==1.0.9
@@ -435,7 +433,6 @@ python-dateutil==2.9.0.post0
     #   arrow
     #   botocore
     #   croniter
-    #   heroku3
     #   jupyter-client
     #   pandas
 python-discovery==1.9.5
@@ -473,7 +470,6 @@ requests==2.34.2
     # via
     #   dallinger
     #   docker
-    #   heroku3
     #   jupyterlab-server
     #   sphinx
     #   sphinxcontrib-spelling

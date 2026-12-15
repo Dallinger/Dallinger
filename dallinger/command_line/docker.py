@@ -1,5 +1,5 @@
 import codecs
-import netrc
+import json
 import os
 import secrets
 import subprocess
@@ -9,12 +9,12 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 from shlex import quote
+from urllib.parse import urlsplit
 
 import click
 import requests
 import tenacity
 import urllib3.exceptions
-from heroku3.core import Heroku as Heroku3Client
 
 from dallinger import heroku, registration
 from dallinger.command_line.utils import (
@@ -29,10 +29,11 @@ from dallinger.command_line.utils import (
 from dallinger.config import get_config
 from dallinger.deployment import handle_launch_data
 from dallinger.docker import postgres
-from dallinger.heroku.tools import HerokuApp
+from dallinger.heroku.tools import HerokuApp, request_headers
 from dallinger.utils import (
-    GitClient,
     abspath_from_egg,
+    check_call,
+    check_output,
     fill_dashboard_login,
     setup_experiment,
 )
@@ -44,6 +45,8 @@ HEROKU_YML = abspath_from_egg("dallinger", "dallinger/docker/heroku.yml").read_t
 # wait for the next chunk of data from the daemon, not the total push duration.
 DOCKER_PUSH_TIMEOUT = 180
 DOCKER_PUSH_MAX_ATTEMPTS = 2
+
+HEROKU_ADDON_TIMEOUT = 600
 
 
 @click.group()
@@ -293,12 +296,20 @@ REGISTRY_UNAUTHORIZED_HELP_TEXT = [
     default=True,
 )
 @click.option("--live", "mode", flag_value="live", help="Deploy to the real MTurk")
-@click.option("--image", required=True, help="Name of the docker image to deploy")
+@click.option(
+    "--image", "image_name", required=True, help="Name of the Docker image to deploy"
+)
 @click.option("--config", "-c", "config_options", nargs=2, multiple=True)
 def deploy_image(image_name, mode, config_options):
-    """Deploy Heroku app using a docker image and MTurk."""
+    """Deploy a prebuilt public Docker image to Heroku."""
+    if not image_name or any(char.isspace() for char in image_name):
+        raise click.BadParameter(
+            "Pass a single Docker image reference.", param_hint="--image"
+        )
+
     config = get_config(load=True)
     dallinger_uid = str(uuid.uuid4())
+    app_name = "dlgr-" + dallinger_uid.split("-")[0]
     config_dict = {
         "AWS_ACCESS_KEY_ID": config.get("aws_access_key_id"),
         "AWS_SECRET_ACCESS_KEY": config.get("aws_secret_access_key"),
@@ -312,89 +323,187 @@ def deploy_image(image_name, mode, config_options):
         "dashboard_user": config.get("dashboard_user", None),
         "dashboard_password": config.get("dashboard_password", None),
         "mode": mode,
-        "CREATOR": netrc.netrc().hosts["api.heroku.com"][0],
         "DALLINGER_UID": dallinger_uid,
     }
     config_dict.update(config_options)
+    config_dict.pop("REDIS_URL", None)  # This is supplied by the Heroku add-on.
     fill_dashboard_login(config_dict)
-    dashboard_user = config_dict["dashboard_user"]
-    dashboard_password = config_dict["dashboard_password"]
-    heroku_conn = Heroku3Client(session=requests.session())
-    print(f"Creating Heroku app in {mode} mode")
-    app_name = "dlgr-" + dallinger_uid.split("-")[0]
-    app = heroku_conn.create_app(stack_id_or_name="container", name=app_name)
-    app_hostname = app.domains()[0].hostname
-    config_dict["HOST"] = app_hostname
+    auth = (config_dict["dashboard_user"], config_dict["dashboard_password"])
 
-    print(f"Heroku app {app.name} created. Installing add-ons")
+    try:
+        token = heroku.auth_token()
+    except (FileNotFoundError, subprocess.CalledProcessError) as exc:
+        raise click.ClickException(
+            "Install the Heroku CLI and sign in with `heroku login` before deploying."
+        ) from exc
 
-    app.install_addon(f"heroku-postgresql:{config.get('database_size', 'standard-0')}")
-    # redistogo is significantly faster to start than heroku-redis
-    app.install_addon("redistogo:nano")
-    app.install_addon("papertrail")
-    print("Add-ons installed")
+    with tempfile.TemporaryDirectory() as repo:
+        (Path(repo) / "Dockerfile").write_text(f"FROM {image_name}\n")
+        (Path(repo) / "heroku.yml").write_text(HEROKU_YML)
+        check_call(["git", "init", "--quiet"], cwd=repo)
+        check_call(["git", "add", "Dockerfile", "heroku.yml"], cwd=repo)
+        # This generated commit should not require a Git identity or signing key.
+        check_call(
+            [
+                "git",
+                "-c",
+                "user.name=Dallinger",
+                "-c",
+                "user.email=dallinger@localhost",
+                "commit",
+                "--quiet",
+                "--no-gpg-sign",
+                "-m",
+                "Deploy experiment image",
+            ],
+            cwd=repo,
+        )
 
-    # Prepare the git repo to push to Heroku
-    tmp = tempfile.mkdtemp()
-    os.chdir(tmp)
-    Path("Dockerfile").write_text(f"FROM {image_name}")
-    Path("heroku.yml").write_text(HEROKU_YML)
-    git = GitClient()
-    git.init()
-    git.add("--all")
-    git.commit(f"Deploying image {image_name}")
+        print(f"Creating Heroku app in {mode} mode")
+        # In a Git repo, apps:create also sets up the remote and Heroku credential helper.
+        app = json.loads(
+            _heroku_image_cli(
+                "apps:create",
+                app_name,
+                "--stack",
+                "container",
+                "--json",
+                cwd=repo,
+                capture=True,
+            )
+        )
+        hostname = urlsplit(app.get("web_url") or "").hostname
+        if not hostname:
+            raise click.ClickException(
+                f"Heroku did not report a web URL for {app_name}."
+            )
+        app_url = f"https://{hostname}"
+        config_dict["HOST"] = hostname
+        config_dict.setdefault("CREATOR", app["owner"]["email"])
 
-    # Launch the Heroku app.
-    print("Pushing code to Heroku...")
-    git.push(remote=app.git_url, branch="master:master")
+        print(f"Heroku app {app_name} created. Installing add-ons")
+        for plan in (
+            f"heroku-postgresql:{config.get('database_size', 'standard-0')}",
+            f"heroku-redis:{config.get('redis_size', 'mini')}",
+            "papertrail",
+        ):
+            _heroku_image_cli("addons:create", plan, "--app", app_name)
 
-    print("Waiting for all addons to be ready")
-    expected_vars = {"DATABASE_URL", "REDISTOGO_URL", "PAPERTRAIL_API_TOKEN"}
-    ready = False
-    while not ready:
-        time.sleep(2)
-        if expected_vars - set(app.config().to_dict()) == set():
-            ready = True
+        print("Waiting for Postgres and Redis to be ready...")
+        _wait_for_heroku_addons(app_name, token)
 
-    config_dict["REDIS_URL"] = app.config()["REDISTOGO_URL"]
-    app.update_config(config_dict)
+        # Set the experiment config before the first release, when Heroku may
+        # automatically start web.
+        _heroku_config_vars(
+            app_name,
+            token,
+            values={
+                key: str(value)
+                for key, value in config_dict.items()
+                if value is not None
+            },
+        )
+
+        print("Pushing code to Heroku...")
+        check_call(["git", "push", "heroku", "HEAD:main"], cwd=repo)
 
     print("Initializing database")
-    app.run_command("dallinger-housekeeper initdb")
+    _heroku_image_cli(
+        "run",
+        "--app",
+        app_name,
+        "--no-tty",
+        "--exit-code",
+        "--",
+        "dallinger-housekeeper",
+        "initdb",
+        "--no-drop",
+        "true",
+    )
 
     print("Scaling dynos")
     services = ["web", "worker"]
     if config.get("clock_on"):
         services.append("clock")
-    payload = {
-        "updates": [
-            dict(
-                type=type,
-                quantity=config.get(f"num_dynos_{type}", 1),
-                size=config.get("dyno_type", "basic"),
-            )
-            for type in services
-        ]
-    }
-    app._h._http_resource(
-        method="PATCH",
-        resource=("apps", app.id, "formation"),
-        data=app._h._resource_serialize(payload),
+    dyno_type = config.get("dyno_type", "basic")
+    _heroku_image_cli(
+        "ps:scale",
+        "--app",
+        app_name,
+        *(
+            f"{service}={config.get(f'num_dynos_{service}', 1)}:{dyno_type}"
+            for service in services
+        ),
     )
 
     print("Launching the experiment...")
-    app_url = f"https://{app_hostname}"
     launch_data = handle_launch_data(
         f"{app_url}/launch",
         print,
         context="heroku",
-        auth=(dashboard_user, dashboard_password),
+        auth=auth,
     )
     print(launch_data.get("recruitment_msg"))
 
+    dashboard_user, dashboard_password = auth
     print(
         f"You can login to {app_url}/dashboard using this password {dashboard_password} and the username '{dashboard_user}'"
     )
+
+
+def _heroku_image_cli(*args, cwd=None, capture=False):
+    """Run an official Heroku CLI command for prebuilt-image deployment."""
+    runner = check_output if capture else check_call
+    try:
+        return runner(["heroku", *args], cwd=cwd)
+    except subprocess.CalledProcessError as exc:
+        raise click.ClickException(
+            f"`heroku {args[0]}` failed with exit code {exc.returncode}."
+        ) from exc
+
+
+def _heroku_config_vars(app_name, token, *, values=None):
+    """Read or update config without putting credentials in CLI arguments."""
+    method = "GET" if values is None else "PATCH"
+
+    def authorize(request):
+        # Explicit auth prevents requests from substituting a legacy .netrc login.
+        request.headers.update(request_headers(token))
+        return request
+
+    try:
+        response = requests.request(
+            method,
+            f"https://api.heroku.com/apps/{app_name}/config-vars",
+            auth=authorize,
+            json=values,
+            timeout=30,
+            allow_redirects=False,
+        )
+        response.raise_for_status()
+        return response.json()
+    except requests.RequestException as exc:
+        raise click.ClickException(
+            f"Heroku config vars {method} failed for {app_name}: {exc}"
+        ) from exc
+
+
+def _wait_for_heroku_addons(app_name, token):
+    """Wait for usable database and Redis URLs before releasing the image."""
+    deadline = time.monotonic() + HEROKU_ADDON_TIMEOUT
+    while True:
+        config_vars = _heroku_config_vars(app_name, token)
+        missing = [
+            key for key in ("DATABASE_URL", "REDIS_URL") if not config_vars.get(key)
+        ]
+        if not missing:
+            return
+        if time.monotonic() >= deadline:
+            raise click.ClickException(
+                f"Heroku app {app_name} is still missing {', '.join(missing)} after "
+                f"{HEROKU_ADDON_TIMEOUT} seconds. Check its add-on provisioning status."
+            )
+        time.sleep(5)
 
 
 def _deploy_in_mode(mode, verbose, app=None):

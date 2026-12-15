@@ -98,6 +98,12 @@
 
 ### Fixed
 
+- Fresh installs no longer fail to import Dallinger when `six` is absent.
+  `dallinger docker deploy-image` now uses the Heroku CLI and Platform API
+  instead of `heroku3`. New deployments use Heroku Key-Value Store in place
+  of Redis To Go. Use Heroku CLI 11.15 or later and run `heroku login`
+  before deploying. Existing apps and the source-based Docker deploy
+  commands are unchanged.
 - A worker whose jobs fill its pool stays registered with RQ for as long as
   those jobs may run. Before, its registration could lapse after the worker
   TTL plus 60 seconds, so a long job's worker disappeared from RQ's list of
