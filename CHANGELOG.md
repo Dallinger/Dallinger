@@ -126,6 +126,10 @@
 
 ### Updated
 
+- Updated JavaScript development dependencies, including `webpack` 5.113.0
+  and `webpack-cli` 7.3.3. Contributors building the documentation or running
+  JavaScript tests now need Node.js 24 or later and npm 11 or later. Run
+  `nvm install` from the repository root to match CI, then run `npm ci`.
 - Updated Python dependencies.
 
 ## [v13.1.0](https://github.com/dallinger/dallinger/tree/v13.1.0) (2026-11-13)
