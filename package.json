@@ -19,7 +19,8 @@
     }
   },
   "engines": {
-    "node": ">= 22.15"
+    "node": ">= 24",
+    "npm": ">= 11"
   },
   "scripts": {
     "build": "WEBPACK_ENV=build webpack",

@@ -83,10 +83,11 @@ add the ``mturkfull`` option when running the tests::
 
   pytest --mturkfull --runslow
 
-The JavaScript tests need Node.js 22.15 or later. Install the JavaScript
-packages once with ``npm ci``, then run the tests::
+The JavaScript tests need Node.js 24 or later and npm 11 or later.
+Node.js 24 includes npm 11. From the repository root, run::
 
-  npm run test --coverage
+  npm ci
+  npm test
 
 
 Linting
