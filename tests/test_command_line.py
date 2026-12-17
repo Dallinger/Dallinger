@@ -1378,10 +1378,22 @@ class TestHits:
         with pytest.raises(ValueError, match="No recruiter configured"):
             run_pre_launch_checks(config=active_config)
 
-    def test_hits_sandbox_rejected_with_usage_error_for_prolific(self, hits):
-        result = CliRunner().invoke(hits, ["--sandbox"])
-        assert result.exit_code == 2
-        assert "Prolific does not have a sandbox mode" in result.output
+    @pytest.mark.parametrize("recruiter_arg", ["prolific", "ProlificRecruiter"])
+    def test_prolific_sandbox_rejected_across_shared_commands(
+        self, hits, recruiter_arg
+    ):
+        from dallinger.command_line import copy_qualifications, hit_details
+
+        for cmd, extra in [
+            (hits, []),
+            (hit_details, ["--hit_id", "study-1"]),
+            (copy_qualifications, ["--hit_id", "study-1"]),
+        ]:
+            result = CliRunner().invoke(
+                cmd, ["--recruiter", recruiter_arg, "--sandbox", *extra]
+            )
+            assert result.exit_code == 2
+            assert "Prolific does not have a sandbox mode" in result.output
 
     def test_hit_details_requires_hit_id(self):
         from dallinger.command_line import hit_details
@@ -1418,6 +1430,36 @@ class TestHits:
             )
         assert isinstance(result.exception, RuntimeError)
         assert "stop-before-network" in str(result.exception)
+
+    @pytest.mark.parametrize(
+        "extra_args",
+        [
+            ["-c", "recruiter", "mturk"],
+            ["-c", "recruiters", "mturk: 1, bots: 2"],
+        ],
+    )
+    def test_docker_deploy_image_rejects_removed_recruiter_before_provisioning(
+        self, extra_args
+    ):
+        from dallinger.command_line.docker import deploy_image
+
+        with (
+            mock.patch("dallinger.command_line.docker.get_config") as mock_get_config,
+            mock.patch("dallinger.command_line.docker.Heroku3Client") as mock_heroku,
+            mock.patch("dallinger.command_line.docker.netrc.netrc") as mock_netrc,
+        ):
+            mock_cfg = mock.MagicMock()
+            mock_cfg.get.return_value = "val"
+            mock_cfg.__getitem__.return_value = "val"
+            mock_get_config.return_value = mock_cfg
+            mock_netrc.return_value.hosts = {"api.heroku.com": ("user", None, "pass")}
+            result = CliRunner().invoke(
+                deploy_image,
+                ["--image", "ghcr.io/example/app:latest", *extra_args],
+            )
+        assert isinstance(result.exception, NotImplementedError)
+        assert "September 30, 2026" in str(result.exception)
+        mock_heroku.assert_not_called()
 
 
 @pytest.mark.usefixtures("patch_netrc")

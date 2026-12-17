@@ -814,6 +814,8 @@ class TestConfigurationIntegrationTests:
     ):
         with pytest.raises(KeyError, match="September 30, 2026"):
             active_config.extend({key: "value"}, strict=True)
+        with pytest.raises(KeyError, match="September 30, 2026"):
+            active_config.extend({key: "value"}, strict=False)
         cfg_file = tmp_path / "config.txt"
         cfg_file.write_text(f"[Recruiter]\n{key} = value\n")
         with pytest.raises(KeyError, match="September 30, 2026"):

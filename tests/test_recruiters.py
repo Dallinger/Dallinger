@@ -1191,7 +1191,7 @@ class TestProlificHitsFiltering:
             api_version="v1",
             referer_header="https://example.com",
         )
-        fake_response = {
+        page_1 = {
             "results": [
                 {
                     "id": "study-1",
@@ -1200,6 +1200,11 @@ class TestProlificHitsFiltering:
                     "status": "ACTIVE",
                     "date_created": "2026-01-01T00:00:00Z",
                 },
+            ],
+            "_links": {"next": {"href": "https://api.prolific.com/studies/?page=2"}},
+        }
+        page_2 = {
+            "results": [
                 {
                     "id": "study-2",
                     "name": "Study Two",
@@ -1207,11 +1212,12 @@ class TestProlificHitsFiltering:
                     "status": "ACTIVE",
                     "date_created": "2026-01-02T00:00:00Z",
                 },
-            ]
+            ],
+            "_links": {"next": {"href": None}},
         }
         recruiter = ProlificRecruiter()
         with (
-            mock.patch.object(service, "_req", return_value=fake_response),
+            mock.patch.object(service, "_req", side_effect=[page_1, page_2]),
             mock.patch.object(recruiter, "load_service", return_value=service),
         ):
             recruiter.hits(app="app-2", sandbox=False)

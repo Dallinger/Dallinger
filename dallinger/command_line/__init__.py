@@ -376,7 +376,12 @@ def hibernate(app):
 
 
 def prolific_check(recruiter, sandbox):
-    if recruiter == "prolific" and sandbox:
+    if not sandbox:
+        return
+    from dallinger.recruiters import ProlificRecruiter, _class_by_name
+
+    klass = _class_by_name(recruiter)
+    if klass is not None and issubclass(klass, ProlificRecruiter):
         raise click.UsageError("Prolific does not have a sandbox mode")
 
 

@@ -38,6 +38,7 @@ docs/build
 .venv*/
 .cache/*
 htmlcov/*
+tests/config.py
 *.ipynb_checkpoints/
 .eggs/*
 .coverage.*

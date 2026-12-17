@@ -284,6 +284,18 @@ REGISTRY_UNAUTHORIZED_HELP_TEXT = [
 ]
 
 
+def _validate_deploy_image_recruiter_options(config_dict):
+    """Reject explicitly configured removed MTurk recruiters before provisioning."""
+    from dallinger.recruiters import MultiRecruiter, _check_removed_recruiter
+
+    for key in ("recruiter", "debug_recruiter"):
+        _check_removed_recruiter(config_dict.get(key))
+    recruiters_spec = config_dict.get("recruiters")
+    if isinstance(recruiters_spec, str) and recruiters_spec.strip():
+        for name, _ in MultiRecruiter._parse_spec(recruiters_spec):
+            _check_removed_recruiter(name)
+
+
 @docker.command()
 @click.option(
     "--sandbox",
@@ -320,6 +332,7 @@ def deploy_image(image_name, mode, config_options):
         "DALLINGER_UID": dallinger_uid,
     }
     config_dict.update(config_options)
+    _validate_deploy_image_recruiter_options(config_dict)
     fill_dashboard_login(config_dict)
     dashboard_user = config_dict["dashboard_user"]
     dashboard_password = config_dict["dashboard_password"]

@@ -321,6 +321,8 @@ class Configuration:
                         f"'{name}' is ignored because '{key}' is also set."
                     )
                     continue
+            if name in _REMOVED_MTURK_KEYS or key in _REMOVED_MTURK_KEYS:
+                raise_invalid_key_error(name if name in _REMOVED_MTURK_KEYS else key)
             if key not in self.types:
                 # This key hasn't been registered, we ignore it
                 if strict:
@@ -740,6 +742,15 @@ def experiment_available():
     return experiment_directory() is not None
 
 
+_REMOVED_MTURK_KEYS = frozenset(
+    {
+        "mturk_qualification_blocklist",
+        "qualification_blacklist",
+        "mturk_qualification_requirements",
+    }
+)
+
+
 def raise_invalid_key_error(key):
     error_text = "{} is not a valid configuration key".format(key)
     if key == "prolific_reward_cents":
@@ -750,11 +761,7 @@ def raise_invalid_key_error(key):
             + "not in cents. So, if your prolific_reward_cents was originally set to 50, "
             + "then you should set your base_payment to 0.5."
         )
-    elif key in (
-        "mturk_qualification_blocklist",
-        "qualification_blacklist",
-        "mturk_qualification_requirements",
-    ):
+    elif key in _REMOVED_MTURK_KEYS:
         error_text = (
             f"The '{key}' config variable has been removed because Amazon "
             "Mechanical Turk permanently closed on September 30, 2026."

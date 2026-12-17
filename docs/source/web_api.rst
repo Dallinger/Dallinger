@@ -14,11 +14,11 @@ Miscellaneous routes
 
 ::
 
-    GET /ad_address/<mode>/<hit_id>
+    POST /worker_complete
 
-Used to get the address of the experiment on the gunicorn server and to return
-participants to the recruiter upon completion of the experiment. This route
-is pinged automatically by the function ``submitAssignment`` in dallinger2.js.
+Marks a participant's assignment as completed on the server. Called by
+``submitAssignment`` in ``dallinger2.js`` before redirecting to
+``/recruiter-exit``.
 
 ::
 

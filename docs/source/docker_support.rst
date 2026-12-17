@@ -160,7 +160,9 @@ To override experiment parameters you can use the ``-c`` option:
 
 The above will use the ``hotair`` recruiter. Outside debug mode, the image's
 ``config.txt`` must configure a recruiter or you must pass one with
-``-c recruiter <name>``.
+``-c recruiter <name>``. Explicit ``-c recruiter`` and ``-c recruiters``
+overrides are validated locally before Heroku provisioning; recruiter settings
+embedded inside the image are validated when the container launches.
 
 
 Deploying an experiment on a server

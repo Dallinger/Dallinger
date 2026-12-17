@@ -445,7 +445,7 @@ class ProlificService:
 
     def get_hits(self, hit_filter=None):
         """Get a list of all HITs in the account."""
-        response = self._req(method="GET", endpoint="/studies/")
+        studies = self._get_all_pages(endpoint="/studies/")
         hits = [
             {
                 "id": hit["id"],
@@ -456,7 +456,7 @@ class ProlificService:
                 "expiration": "",  # Not available in Prolific in list view
                 "description": "",  # Not available in Prolific in list view
             }
-            for hit in response["results"]
+            for hit in studies
         ]
         if hit_filter is not None:
             hits = [hit for hit in hits if hit_filter(hit)]
