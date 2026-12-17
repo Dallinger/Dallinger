@@ -130,9 +130,7 @@ General
     to 4 (critical). Default is 2 (warn).
 
 ``whimsical`` *boolean*
-    What's life without whimsy? Controls whether email notifications sent
-    regarding various experiment errors are whimsical in tone, or more
-    matter-of-fact.
+    Deprecated; has no effect now that MTurk support has been removed.
 
 ``dallinger_develop_directory`` *unicode*
     The directory on your computer to be used to hold files and symlinks
@@ -251,28 +249,26 @@ AWS and Recruiter Parameters
     The description of the study.
 
 ``keywords`` *unicode*
-    A comma-separated list of keywords for the study.
+    Deprecated; has no effect now that MTurk support has been removed.
 
 ``lifetime`` *integer*
-    How long in hours that a study remains visible to workers (if supported by
-    the recruiter).
+    Deprecated; has no effect now that MTurk support has been removed.
 
 ``duration`` *float*
     How long in hours participants have until their session times out.
 
 ``disable_when_duration_exceeded`` *boolean*
-    Whether to disable recruiting when the duration has been exceeded.
-    This only has an effect when ``clock_on`` is enabled.
+    Deprecated; has no effect now that MTurk support has been removed.
 
 ``us_only`` *boolean*
-    Legacy parameter; ignored by current built-in recruiters.
+    Deprecated; has no effect now that MTurk support has been removed.
 
 ``base_payment`` *float*
     Base payment in the recruiter's currency. All workers who complete the
     study are guaranteed this much compensation.
 
 ``approve_requirement`` *integer*
-    Legacy parameter; ignored by current built-in recruiters.
+    Deprecated; has no effect now that MTurk support has been removed.
 
 ``organization_name`` *unicode*
     Obsolete.

@@ -353,61 +353,6 @@ def email_test():
 
 
 @dallinger.command()
-@click.option("--recruiter", required=True)
-@click.option("--worker_id", required=True)
-@click.option("--email")
-@click.option("--dollars", required=True, type=float)
-@click.option("--sandbox", is_flag=True, flag_value=True, help="Use sandbox mode")
-def compensate(recruiter, worker_id, email, dollars, sandbox):
-    """Credit a specific worker by ID through their recruiter"""
-    out = Output()
-    config = get_config(load=True)
-    mode = "sandbox" if sandbox else "live"
-    do_notify = email is not None
-    no_email_str = "" if email else " NOT"
-
-    with config.override({"mode": mode}):
-        rec = by_name(recruiter)
-        if not click.confirm(
-            '\n\nYou are about to pay worker "{}" ${:.2f} in "{}" mode using the "{}" recruiter.\n'
-            "The worker will{} be notified by email. "
-            "Continue?".format(worker_id, dollars, mode, recruiter, no_email_str)
-        ):
-            out.log("Aborting...")
-            return
-
-        try:
-            result = rec.compensate_worker(
-                worker_id=worker_id, email=email, dollars=dollars, notify=do_notify
-            )
-        except Exception as ex:
-            out.error(
-                "Compensation failed. The recruiter reports the following error:\n{}".format(
-                    ex
-                ),
-            )
-            return
-
-    out.log("HIT Details")
-    out.log(
-        render_rich_table([[key, value] for key, value in result["hit"].items()]),
-        chevrons=False,
-    )
-    out.log("Qualification Details")
-    out.log(
-        render_rich_table(
-            [[key, value] for key, value in result["qualification"].items()]
-        ),
-        chevrons=False,
-    )
-    out.log("Worker Notification")
-    out.log(
-        render_rich_table([[key, value] for key, value in result["email"].items()]),
-        chevrons=False,
-    )
-
-
-@dallinger.command()
 @click.option("--app", default=None, callback=verify_id, help="Experiment id")
 def hibernate(app):
     """Pause an experiment and remove costly resources."""

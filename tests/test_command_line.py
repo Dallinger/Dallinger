@@ -949,7 +949,8 @@ class TestSandboxAndDeploy:
         return deploy
 
     @pytest.fixture
-    def dsss(self):
+    def dsss(self, active_config):
+        active_config.set("recruiter", "hotair")
         with mock.patch(
             "dallinger.command_line.deploy_sandbox_shared_setup"
         ) as mock_dsss:
@@ -1163,120 +1164,6 @@ class TestEmailTest:
         assert result.exit_code == 0
 
 
-class TestCompensate:
-    DO_IT = "Y\n"
-    DO_NOT_DO_IT = "N\n"
-
-    @pytest.fixture
-    def compensate(self):
-        from dallinger.command_line import compensate
-
-        return compensate
-
-    @pytest.fixture
-    def recruiter(self):
-        from dallinger.recruiters import Recruiter
-
-        recruiter = mock.Mock(spec=Recruiter)
-        recruiter.compensate_worker.return_value = {
-            "hit": {
-                "title": "Study Title",
-                "reward": "5.0",
-                "worker_url": "http://example.com/study",
-            },
-            "qualification": {"qualification key 1": "qualification value 1"},
-            "email": {
-                "subject": "The Subject",
-                "sender": "from@example.com",
-                "recipients": ["w@example.com"],
-                "body": "The\nbody",
-            },
-        }
-        return recruiter
-
-    def test_compensate_with_notification(self, compensate, recruiter):
-        with mock.patch("dallinger.command_line.by_name") as by_name:
-            by_name.return_value = recruiter
-            result = CliRunner().invoke(
-                compensate,
-                [
-                    "--recruiter",
-                    "prolific",
-                    "--worker_id",
-                    "some worker ID",
-                    "--email",
-                    "worker@example.com",
-                    "--dollars",
-                    "5.00",
-                ],
-                input=self.DO_IT,
-            )
-
-        assert result.exit_code == 0
-        recruiter.compensate_worker.assert_called_once_with(
-            worker_id="some worker ID",
-            email="worker@example.com",
-            dollars=5.0,
-            notify=True,
-        )
-
-    def test_compensate_without_notification(self, compensate, recruiter):
-        with mock.patch("dallinger.command_line.by_name") as by_name:
-            by_name.return_value = recruiter
-            result = CliRunner().invoke(
-                compensate,
-                [
-                    "--recruiter",
-                    "prolific",
-                    "--worker_id",
-                    "some worker ID",
-                    "--dollars",
-                    "5.0",
-                ],
-                input=self.DO_IT,
-            )
-
-        assert result.exit_code == 0
-        recruiter.compensate_worker.assert_called_once_with(
-            worker_id="some worker ID", email=None, dollars=5.0, notify=False
-        )
-
-    def test_can_be_aborted_cleanly_after_warning(self, compensate, recruiter):
-        with mock.patch("dallinger.command_line.by_name", return_value=recruiter):
-            result = CliRunner().invoke(
-                compensate,
-                [
-                    "--recruiter",
-                    "prolific",
-                    "--worker_id",
-                    "some worker ID",
-                    "--dollars",
-                    "5.0",
-                ],
-                input=self.DO_NOT_DO_IT,
-            )
-        assert result.exit_code == 0
-        recruiter.compensate_worker.assert_not_called()
-
-    def test_traps_errors_and_forwards_message_portion(self, compensate, recruiter):
-        with mock.patch("dallinger.command_line.by_name") as by_name:
-            by_name.return_value = recruiter
-            recruiter.compensate_worker.side_effect = Exception("Boom!")
-            result = CliRunner().invoke(
-                compensate,
-                [
-                    "--recruiter",
-                    "prolific",
-                    "--worker_id",
-                    "some worker ID",
-                    "--dollars",
-                    "5.0",
-                ],
-                input=self.DO_IT,
-            )
-        assert result.exit_code == 0
-
-
 class TestHibernate:
     @pytest.fixture
     def hibernate(self, sleepless):
@@ -1451,6 +1338,45 @@ class TestHits:
         assert result.exit_code == 0
         mock_by_name.assert_called_once_with("prolific")
         mock_recruiter.hits.assert_called_once_with("exp-id-2", False)
+
+    def test_hit_details_defaults_to_prolific(self):
+        from dallinger.command_line import hit_details
+
+        mock_recruiter = mock.Mock()
+        mock_recruiter.hit_details.return_value = {"id": "study-1"}
+        with mock.patch(
+            "dallinger.command_line.by_name", return_value=mock_recruiter
+        ) as mock_by_name:
+            result = CliRunner().invoke(hit_details, ["--hit_id", "study-1"])
+        assert result.exit_code == 0
+        mock_by_name.assert_called_once_with("prolific")
+        mock_recruiter.hit_details.assert_called_once_with("study-1", False)
+
+    def test_copy_qualifications_defaults_to_prolific(self, tmp_path):
+        from dallinger.command_line import copy_qualifications
+
+        out_path = tmp_path / "quals.json"
+        mock_recruiter = mock.Mock()
+        mock_recruiter.get_qualifications.return_value = {"filters": []}
+        with mock.patch(
+            "dallinger.command_line.by_name", return_value=mock_recruiter
+        ) as mock_by_name:
+            result = CliRunner().invoke(
+                copy_qualifications,
+                ["--hit_id", "study-1", "--path", str(out_path)],
+            )
+        assert result.exit_code == 0
+        mock_by_name.assert_called_once_with("prolific")
+        mock_recruiter.get_qualifications.assert_called_once_with("study-1", False)
+
+    def test_pre_launch_checks_reject_missing_recruiter_in_non_debug(
+        self, active_config
+    ):
+        from dallinger.command_line.utils import run_pre_launch_checks
+
+        active_config.extend({"mode": "sandbox"})
+        with pytest.raises(ValueError, match="No recruiter configured"):
+            run_pre_launch_checks(config=active_config)
 
 
 @pytest.mark.usefixtures("patch_netrc")

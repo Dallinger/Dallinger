@@ -90,6 +90,22 @@ class TestModuleFunctions:
         with pytest.raises(NotImplementedError, match="September 30, 2026"):
             mod.by_name(name)
 
+    def test_removed_mturk_recruiter_raises_in_debug_mode(self, mod, stub_config):
+        stub_config.extend({"mode": "debug", "recruiter": "mturk"})
+        with pytest.raises(NotImplementedError, match="September 30, 2026"):
+            mod.from_config(stub_config)
+
+    def test_removed_mturk_debug_recruiter_raises(self, mod, stub_config):
+        stub_config.extend({"mode": "debug", "debug_recruiter": "mturk"})
+        with pytest.raises(NotImplementedError, match="September 30, 2026"):
+            mod.from_config(stub_config)
+
+    def test_multirecruiter_with_mturk_raises_on_validate(self, mod, active_config):
+        active_config.extend({"mode": "sandbox", "recruiters": "mturk: 1, bots: 1"})
+        rec = mod.MultiRecruiter()
+        with pytest.raises(NotImplementedError, match="September 30, 2026"):
+            rec.validate_config()
+
     def test_replay_setting_dictates_recruiter(self, mod, active_config):
         active_config.extend(
             {"replay": True, "mode": "sandbox", "recruiter": "CLIRecruiter"}
@@ -131,10 +147,6 @@ class TestRecruiter:
     def test_close_recruitment(self, recruiter):
         with pytest.raises(NotImplementedError):
             recruiter.close_recruitment()
-
-    def test_compensate_worker(self, recruiter):
-        with pytest.raises(NotImplementedError):
-            recruiter.compensate_worker()
 
     def test_reward_bonus(self, recruiter):
         with pytest.raises(NotImplementedError):

@@ -42,15 +42,11 @@ For example, the following configuration is defined by `GridUniverse
 <https://github.com/Dallinger/Griduniverse>`__, a
 parameterized space of games for the study of human social behavior::
 
-    [HIT Configuration]
+    [Recruiter]
     title = Griduniverse
     description = Play a game
-    keywords = Psychology, game, play
     base_payment = 1.00
-    lifetime = 24
     duration = 0.1
-    us_only = true
-    approve_requirement = 95
     group_name = Griduniverse,Survival
 
 The ``title`` and ``description`` are important, because these are what a

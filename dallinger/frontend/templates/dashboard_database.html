@@ -24,15 +24,12 @@
 {% block libs %}
   {{ super() }}
   <script type="text/javascript" src="https://cdn.datatables.net/v/bs5/dt-1.13.11/b-2.4.2/b-html5-2.4.2/b-print-2.4.2/fh-3.4.0/r-2.5.0/sp-2.3.1/sl-1.7.0/datatables.min.js"></script>
-  <script src="{{ url_for('static', filename='scripts/compensate-command.js') }}"></script>
   <script>
     function templateGlobals() {
       // Values inscribed by Jinja2 when this template is rendered.
       var datatablesOptions = {{ datatables_options | safe }};
-      const isSandbox = {{ is_sandbox | tojson  }};
       return {
-        datatablesOptions: datatablesOptions,
-        isSandbox: isSandbox
+        datatablesOptions: datatablesOptions
       }
     };
 
@@ -147,49 +144,6 @@
           } else {
             flashMessage('No rows selected', 'danger');
           }
-        }
-      };
-
-      $.fn.dataTable.ext.buttons.compensate = {
-        text: 'Compensate Command',
-        avaliable: function (dt, config) {
-          const rows = dt.rows().data();
-          var i, row;
-          for (i = 0; i < rows.length; i++) {
-            row = rows[i];
-            if (row.object_type === 'Participant') {
-              return true;
-            }
-          }
-          return false;
-        },
-        action: function (e, dt, node, config) {
-          eraseMessages();
-          var commands = [], i, participant;
-          const selected = dt.rows( { selected: true } ).data();
-          if (selected.length == 0) {
-            flashMessage('No rows selected', 'danger');
-            return;
-          }
-          const dollars = Number(window.prompt("How much would additional compensation would you like to give to these participants (in US dollars)?", "0.00"));
-          if (!Number.isFinite(dollars) || dollars <= 0) {
-            flashMessage('You must enter a valid number for the compensation amount.', 'danger');
-            return;
-          }
-          for (i = 0; i < selected.length; i++) {
-            participant = selected[i];
-            if (participant.object_type !== 'Participant') {
-              flashMessage('Non-participants found in selection, please correct.', 'danger');
-              return;
-            }
-            try {
-              commands.push(dallingerCompensate.buildCompensateCommand(participant, dollars, globals.isSandbox));
-            } catch (error) {
-              flashMessage('Participant ' + participant.id + ': ' + error.message, 'danger');
-              return;
-            }
-          }
-          copyBox(commands.join('; '));
         }
       };
 

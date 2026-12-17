@@ -230,10 +230,6 @@ class Recruiter:
         """Assigns recruiter-specific qualifications to a worker, if supported."""
         pass
 
-    def compensate_worker(self, *args, **kwargs):
-        """A recruiter may provide a means to directly compensate a worker."""
-        raise NotImplementedError
-
     def exit_response(self, experiment, participant):
         """The recruiter returns an appropriate page on experiment/questionnaire
         submission.
@@ -1493,6 +1489,7 @@ class MultiRecruiter(Recruiter):
 
     def __init__(self):
         super(MultiRecruiter, self).__init__()
+        self.config = get_config()
         self.spec = self.parse_spec()
 
     def parse_spec(self):
@@ -1614,6 +1611,7 @@ _MTURK_REMOVED_MESSAGE = (
 
 
 def _check_removed_recruiter(name):
+    """Raise NotImplementedError if ``name`` refers to a removed MTurk recruiter."""
     if isinstance(name, str) and name.lower() in _REMOVED_MTURK_RECRUITERS:
         raise NotImplementedError(_MTURK_REMOVED_MESSAGE)
 
@@ -1671,7 +1669,9 @@ def class_from_config(config):
         if klass is not None and issubclass(klass, ProlificRecruiter):
             return _class_by_name("devprolific")
 
-        return _class_by_name(config.get("debug_recruiter", "HotAirRecruiter"))
+        debug_recruiter = config.get("debug_recruiter", "HotAirRecruiter")
+        _check_removed_recruiter(debug_recruiter)
+        return _class_by_name(debug_recruiter)
 
     # Configured recruiter:
     if klass is not None:

@@ -565,7 +565,7 @@ var dallinger = (function () {
    *
    * ``dallinger.identity.uniqueId`` is set only when ``assignment_info`` is an
    * object holding the participant's worker id under the recruiter's parameter
-   * name, such as ``workerId`` or ``PROLIFIC_PID`` for Prolific.
+   * name, such as ``PROLIFIC_PID`` for Prolific or ``workerId`` for generic recruiters.
    * Otherwise a stored ``uniqueId`` is kept if it ends with the loaded
    * ``assignment_id``, and cleared if it doesn't.
    *

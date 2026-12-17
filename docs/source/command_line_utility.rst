@@ -94,22 +94,6 @@ The test email will use ``dallinger_email_address`` as the sender and
 ``contact_email_on_error`` as the recipient.
 
 
-compensate
-~~~~~~~~~~
-
-Compensate a worker a specific amount through their recruiter. This is useful if
-something goes wrong with the experiment and you need to pay workers for their
-wasted time.
-
-Usage:
-    * ``--recruiter`` (required) - The recruiter nickname or class name
-    * ``--worker_id`` (required) - The worker's identifier
-    * ``--dollars`` (required) - The amount to pay, in US dollars
-    * ``--sandbox`` (optional flag) - Use sandbox mode
-    * ``--email`` (optional) - An email address, which if present, will be
-      used to notify the worker that they've been compensated
-
-
 hibernate
 ^^^^^^^^^
 

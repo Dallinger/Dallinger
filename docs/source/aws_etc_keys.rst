@@ -66,7 +66,6 @@ If you are using an IAM user instead of an AWS root account, then you will
 need to ensure the IAM user is granted the following permissions::
 
     AmazonS3FullAccess
-    AmazonSNSFullAccess
 
 If you would also like to use the ``dallinger ec2`` command, you will need
 to grant the following additional permissions::

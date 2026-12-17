@@ -555,11 +555,11 @@ def verify_id(ctx, param, app):
 
 
 def run_pre_launch_checks(**kwargs):
-    from dallinger.recruiters import by_name
+    from dallinger.recruiters import from_config
 
-    recruiter_name = kwargs["config"].get("recruiter", None)
-    if recruiter_name is not None:
-        by_name(recruiter_name).validate_config(**kwargs)
+    recruiter = from_config(kwargs["config"])
+    if recruiter is not None:
+        recruiter.validate_config(**kwargs)
 
 
 # Ported from PsyNet

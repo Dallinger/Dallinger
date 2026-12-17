@@ -1024,12 +1024,6 @@ def dashboard_database():
             }
         )
 
-    is_sandbox = getattr(recruiters.from_config(get_config()), "is_sandbox", None)
-    if is_sandbox is True or is_sandbox is False:
-        buttons.append("compensate")
-    else:
-        is_sandbox = None
-
     if buttons:
         datatables_options["buttons"].append(actions)
 
@@ -1037,7 +1031,6 @@ def dashboard_database():
         "dashboard_database.html",
         title=title,
         columns=columns,
-        is_sandbox=is_sandbox,
         datatables_options=htmlsafe_json_dumps(
             datatables_options, dumps=json.dumps, default=date_handler, indent=True
         ),

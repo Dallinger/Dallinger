@@ -133,7 +133,6 @@ def stub_config():
     """
     defaults = {
         "ad_group": "Test ad group",
-        "approve_requirement": 95,
         "assign_qualifications": True,
         "auto_recruit": True,
         "aws_access_key_id": "fake aws key",
@@ -147,7 +146,6 @@ def stub_config():
         "dallinger_email_address": "test@example.com",
         "database_size": "standard-0",
         "disable_browser_autotranslate": True,
-        "disable_when_duration_exceeded": True,
         "enable_global_experiment_registry": False,
         "redis_size": "premium-0",
         "dashboard_user": "admin",
@@ -161,8 +159,6 @@ def stub_config():
         "heroku_team": "",
         "host": "0.0.0.0",
         "id": "TEST_EXPERIMENT_UID",  # This is a significant value; change with caution.
-        "keywords": "kw1, kw2, kw3",
-        "lifetime": 1,
         "logfile": "-",
         "loglevel": 0,
         "loglevel_worker": 2,
@@ -177,10 +173,8 @@ def stub_config():
         "smtp_username": "fake email username",
         "smtp_password": "fake email password",
         "title": "fake experiment title",
-        "us_only": True,
         "webdriver_type": "chrome_headless",
         "web_processes": "1",
-        "whimsical": True,
         "worker_greenlets_per_process": 20,
         "cpu_processes_per_worker": 0,
         "worker_processes": 1,

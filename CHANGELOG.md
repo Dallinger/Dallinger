@@ -7,29 +7,48 @@
 - Amazon Mechanical Turk permanently shut down on September 30, 2026. All MTurk
   recruitment integration has been removed from Dallinger. Outside debug mode,
   experiments must now explicitly configure a supported `recruiter` (such as
-  `prolific`, `hotair`, or `bots`) instead of falling back to `MTurkRecruiter`.
-  Configuring an MTurk recruiter (`mturk`, `mturklarge`, `MTurkRecruiter`,
-  `MTurkLargeRecruiter`) or the removed `mturk_qualification_blocklist` /
-  `mturk_qualification_requirements` config keys now raises a clear error.
+  `prolific`, `hotair`, or `bots`) instead of falling back to `MTurkRecruiter`;
+  pre-launch checks now reject missing recruiters before provisioning
+  infrastructure. Configuring an MTurk recruiter (`mturk`, `mturklarge`,
+  `MTurkRecruiter`, `MTurkLargeRecruiter`) or the removed
+  `mturk_qualification_blocklist` / `mturk_qualification_requirements` config
+  keys raises a clear error.
 - Shared participant identifiers (`hit_id`, `assignment_id`, `worker_id`),
   historical dataset loading/export, and shared recruiter infrastructure
-  (`RedisStore`, `dallinger compensate`, `dallinger hits`, `dallinger hit-details`,
-  `dallinger copy-qualifications`) are preserved.
+  (`RedisStore`, `dallinger hits`, `dallinger hit-details`,
+  `dallinger copy-qualifications`) are preserved. Note that accessing
+  `Participant.recruiter` on imported historical rows with `recruiter_id="mturk"`
+  now raises `NotImplementedError`.
+
+### Changed
+
+- Changed the default `--recruiter` on `dallinger hits`, `dallinger hit-details`,
+  and `dallinger copy-qualifications` from `mturk` to `prolific`.
+- `dallinger monitor` no longer opens the MTurk requester management page.
+- Deprecated the MTurk-only configuration keys `us_only`, `approve_requirement`,
+  `lifetime`, `keywords`, `disable_when_duration_exceeded`, and `whimsical`
+  (they now emit deprecation warnings and have no effect).
+- Updated bundled demo `config.txt` files to specify `recruiter = hotair` under
+  `[Recruiter]` and omit deprecated MTurk-only keys.
 
 ### Removed
 
 - Removed `dallinger.mturk`, `MTurkRecruiter`, `MTurkLargeRecruiter`,
   `MTurkRecruiterException`, `MTurkHITMessages`, `WhimsicalMTurkHITMessages`,
-  `RedisTally`, and the MTurk dashboard tab/route (`/dashboard/mturk`) and
-  templates (`dashboard_mturk.html`, `exit_recruiter_mturk.html`).
+  `RedisTally`, `Recruiter.compensate_worker`, and the MTurk dashboard
+  tab/route (`/dashboard/mturk`) and templates (`dashboard_mturk.html`,
+  `exit_recruiter_mturk.html`).
 - Removed MTurk-only CLI commands (`dallinger qualify`, `dallinger revoke`,
-  `dallinger expire`, `dallinger extend-mturk-hit`) and the `--expire-hit` /
-  `--sandbox` options on `dallinger destroy`. Changed the default `--recruiter`
-  on `dallinger hits`, `dallinger hit-details`, and `dallinger copy-qualifications`
-  from `mturk` to `prolific`, and made `--recruiter` required on
-  `dallinger compensate`.
+  `dallinger expire`, `dallinger extend-mturk-hit`), the dead
+  `dallinger compensate` command and database dashboard compensate button
+  (`compensate-command.js`), and the `--expire-hit` / `--sandbox` options on
+  `dallinger destroy`.
 - Removed the `mturk_qualification_blocklist` (alias `qualification_blacklist`)
   and `mturk_qualification_requirements` configuration keys.
+- Removed unused MTurk `ExperimentError` codes
+  (`hit_assign_worker_id_not_set_in_mturk` and `already_started_exp_mturk`).
+- Removed the `mturk` and `mturkworker` pytest markers, `--mturkfull`,
+  `tests/config.py.in`, and MTurk CI/tox jobs.
 
 ## [v13.2.0](https://github.com/dallinger/dallinger/tree/v13.2.0) (2026-12-15)
 

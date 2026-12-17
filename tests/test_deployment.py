@@ -1581,7 +1581,6 @@ class TestDeploySandboxSharedSetupNoExternalCalls:
             dashboard_password="DUMBPASSWORD",
             smtp_password="fake email password",
             smtp_username="fake email username",
-            whimsical=True,
         )
 
     def test_adds_db_url_to_config(self, dsss, heroku_mock, active_config):

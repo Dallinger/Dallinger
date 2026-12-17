@@ -785,4 +785,28 @@ DEPRECATED_KEYS = {
         "and has no effect. Participant signup now always uses a PostgreSQL "
         "transaction-level advisory lock."
     ),
+    "us_only": (
+        "The 'us_only' config variable is deprecated and has no effect now that "
+        "Amazon Mechanical Turk support has been removed."
+    ),
+    "approve_requirement": (
+        "The 'approve_requirement' config variable is deprecated and has no "
+        "effect now that Amazon Mechanical Turk support has been removed."
+    ),
+    "lifetime": (
+        "The 'lifetime' config variable is deprecated and has no effect now that "
+        "Amazon Mechanical Turk support has been removed."
+    ),
+    "keywords": (
+        "The 'keywords' config variable is deprecated and has no effect now that "
+        "Amazon Mechanical Turk support has been removed."
+    ),
+    "disable_when_duration_exceeded": (
+        "The 'disable_when_duration_exceeded' config variable is deprecated and "
+        "has no effect now that Amazon Mechanical Turk support has been removed."
+    ),
+    "whimsical": (
+        "The 'whimsical' config variable is deprecated and has no effect now that "
+        "Amazon Mechanical Turk support has been removed."
+    ),
 }

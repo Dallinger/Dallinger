@@ -1041,9 +1041,6 @@ class TestDashboardDatabase:
         actions = dt_options["buttons"][1]
         assert actions["text"] == "Actions"
         assert exports["text"] == "Export"
-        # We are using a recruiter where compensation isn't possible
-        assert render_args["is_sandbox"] is None
-        assert "compensate" not in dt_options["buttons"][1]["buttons"]
         # We have one route based action
         assert actions["buttons"][0] == {
             "extend": "route_action",
@@ -1059,26 +1056,6 @@ class TestDashboardDatabase:
         assert dt_options["ajax"]["url"].endswith(
             "/dashboard/database?table=participant"
         )
-
-    def test_actions_with_is_sandbox_recruiter(self, a, active_config, mock_renderer):
-        webapp, renderer = mock_renderer
-        recruiter = mock.Mock(is_sandbox=False)
-        with mock.patch(
-            "dallinger.experiment_server.dashboard.recruiters.from_config",
-            return_value=recruiter,
-        ):
-            webapp.get("/dashboard/database?table=participant")
-            render_args = renderer.call_args[1]
-            assert render_args["is_sandbox"] is False
-
-        recruiter.is_sandbox = True
-        with mock.patch(
-            "dallinger.experiment_server.dashboard.recruiters.from_config",
-            return_value=recruiter,
-        ):
-            webapp.get("/dashboard/database?table=participant")
-            render_args = renderer.call_args[1]
-            assert render_args["is_sandbox"] is True
 
     def test_output_with_custom_actions(self, a, active_config, mock_renderer):
         import json
