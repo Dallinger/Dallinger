@@ -493,7 +493,7 @@ rpds-py==2026.9.1
     #   referencing
 rq==3.1.0
     # via dallinger
-ruff==0.17.7
+ruff==0.17.8
     # via dallinger
 s3transfer==0.19.4
     # via boto3
