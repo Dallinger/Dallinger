@@ -311,26 +311,13 @@ class TestQuestion:
             )
         assert resp.status_code == 400
 
-    def test_nonworking_mturk_participants_accepted_if_debug(
-        self, a, webapp, active_config
-    ):
+    def test_nonworking_participants_accepted_if_debug(self, a, webapp, active_config):
         participant = a.participant()
         participant.status = "submitted"
         webapp.post(
             "/question/{}?question=q&response=r&number=1".format(participant.id)
         )
         assert models.Question.query.all()
-
-    def test_nonworking_mturk_participants_denied_if_not_debug(
-        self, a, webapp, active_config
-    ):
-        active_config.extend({"mode": "sandbox"})
-        participant = a.participant(recruiter_id="mturk")
-        participant.status = "submitted"
-        webapp.post(
-            "/question/{}?question=q&response=r&number=1".format(participant.id)
-        )
-        assert models.Question.query.all() == []
 
     def test_invalid_question_data_returns_error(self, a, webapp):
         resp = webapp.post(
@@ -341,7 +328,9 @@ class TestQuestion:
         assert resp.status_code == 400
         assert b"non-numeric number: not a number" in resp.data
 
-    def test_nonworking_nonmturk_participants_accepted(self, a, webapp, active_config):
+    def test_nonworking_participants_accepted_for_cli_recruiter(
+        self, a, webapp, active_config
+    ):
         active_config.extend({"mode": "sandbox", "recruiter": "CLIRecruiter"})
         participant = a.participant()
         participant.status = "submitted"
@@ -423,9 +412,7 @@ class TestWorkerComplete:
             == "BotRecruiterSubmissionComplete"
         )
 
-    def test_records_notification_for_non_mturk_recruiter(
-        self, a, webapp, active_config
-    ):
+    def test_records_notification_for_cli_recruiter(self, a, webapp, active_config):
         active_config.extend({"mode": "sandbox", "recruiter": "CLIRecruiter"})
         webapp.post(
             "/worker_complete",
@@ -435,17 +422,6 @@ class TestWorkerComplete:
         assert (
             models.Notification.query.one().event_type == "RecruiterSubmissionComplete"
         )
-
-    def test_records_no_notification_mturk_recruiter_and_nondebug(
-        self, a, webapp, active_config
-    ):
-        active_config.extend({"mode": "sandbox", "assign_qualifications": False})
-        webapp.post(
-            "/worker_complete",
-            data={"participant_id": a.participant(recruiter_id="mturk").id},
-        )
-
-        assert models.Notification.query.all() == []
 
     def test_notifies_recruiter_when_participant_completes(self, a, webapp):
         participant = a.participant()
@@ -517,25 +493,11 @@ class TestRecruiterExit:
 
         assert b"CLIRecruiter" in resp.data
 
-    def test_nonmturk_recruiters_delegate_experiment_for_info_to_display(
-        self, a, webapp
-    ):
+    def test_recruiters_delegate_experiment_for_info_to_display(self, a, webapp):
         participant = a.participant(assignment_id="some distinctive ID")
         resp = webapp.get("/recruiter-exit?participant_id={}".format(participant.id))
 
         assert "some distinctive ID" in str(resp.data)
-
-    def test_mturk_recruiter_renders_hit_submission_form(
-        self, a, webapp, active_config
-    ):
-        active_config.extend({"mode": "sandbox"})
-        participant = a.participant(recruiter_id="mturk")
-        resp = webapp.get("/recruiter-exit?participant_id={}".format(participant.id))
-
-        assert (
-            b'action="https://workersandbox.mturk.com/mturk/externalSubmit"'
-            in resp.data
-        )
 
 
 @pytest.fixture
@@ -783,14 +745,6 @@ class TestWorkerFailed:
             )
         )
         assert models.Notification.query.one().event_type == "BotAssignmentRejected"
-
-    def test_records_no_notification_if_mturk_recruiter(self, a, webapp):
-        webapp.get(
-            "/worker_failed?participant_id={}".format(
-                a.participant(recruiter_id="mturk").id
-            )
-        )
-        assert models.Notification.query.all() == []
 
 
 @pytest.mark.usefixtures("experiment_dir")

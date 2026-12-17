@@ -437,59 +437,6 @@ class TestDashboardCoreRoutes:
         assert tab_titles[index - 1] == "Monitoring"
 
 
-@pytest.mark.usefixtures("experiment_dir_merged")
-class TestDashboardMTurkRoutes:
-    @pytest.fixture
-    def fake_mturk_data(self):
-        from dallinger.experiment_server.dashboard import FakeMTurkDataSource
-
-        with mock.patch(
-            "dallinger.experiment_server.dashboard.mturk_data_source"
-        ) as factory:
-            fake = FakeMTurkDataSource()
-            factory.return_value = fake
-            yield fake
-
-    def test_requires_login(self, webapp):
-        assert webapp.get("/dashboard/mturk").status_code == 401
-
-    def test_loads_hit_data(self, fake_mturk_data, webapp_admin):
-        resp = webapp_admin.get("/dashboard/mturk")
-
-        assert resp.status_code == 200
-        assert "<td>Fake HIT Title</td>" in resp.data.decode("utf8")
-
-    def test_explains_if_hit_data_not_yet_available(
-        self, fake_mturk_data, webapp_admin
-    ):
-        fake_mturk_data.current_hit = None
-        resp = webapp_admin.get("/dashboard/mturk")
-
-        assert resp.status_code == 200
-        assert (
-            "HIT data not available until first participant joins."
-            in resp.data.decode("utf8")
-        )
-
-    def test_shows_error_if_not_using_mturk_recruiter(
-        self, active_config, webapp_admin
-    ):
-        active_config.extend({"mode": "live", "recruiter": "cli"})
-        resp = webapp_admin.get("/dashboard/mturk")
-
-        assert resp.status_code == 200
-        assert "This experiment does not use the MTurk Recruiter." in resp.data.decode(
-            "utf8"
-        )
-
-    def test_includes_expire_command_info(self, fake_mturk_data, webapp_admin):
-        page = webapp_admin.get("/dashboard/mturk").data.decode("utf8")
-        assert (
-            'data-bs-content="dallinger expire --sandbox --app TEST_EXPERIMENT_UID"'
-            in page
-        )
-
-
 @pytest.mark.usefixtures("experiment_dir_merged", "db_session")
 class TestDashboardMonitorRoute:
     def test_requires_login(self, webapp):
@@ -715,17 +662,6 @@ class TestDashboardLifeCycleRoutes:
 
         assert resp.status_code == 200
         assert "dallinger destroy --app {}".format(app_id) in resp.data.decode("utf8")
-
-    def test_add_sandbox_option_to_destroy_command(self, active_config, webapp_admin):
-        active_config.set("mode", "sandbox")
-        resp = webapp_admin.get("/dashboard/lifecycle")
-
-        app_id = active_config.get("heroku_app_id_root")
-
-        assert resp.status_code == 200
-        assert "dallinger destroy --sandbox --app {}".format(
-            app_id
-        ) in resp.data.decode("utf8")
 
 
 @pytest.mark.usefixtures("experiment_dir_merged")
@@ -1124,17 +1060,25 @@ class TestDashboardDatabase:
             "/dashboard/database?table=participant"
         )
 
-    def test_actions_with_mturk(self, a, active_config, mock_renderer):
+    def test_actions_with_is_sandbox_recruiter(self, a, active_config, mock_renderer):
         webapp, renderer = mock_renderer
-        active_config.extend({"mode": "live", "recruiter": "mturk"})
-        webapp.get("/dashboard/database?table=participant")
-        render_args = renderer.call_args[1]
-        assert render_args["is_sandbox"] is False
+        recruiter = mock.Mock(is_sandbox=False)
+        with mock.patch(
+            "dallinger.experiment_server.dashboard.recruiters.from_config",
+            return_value=recruiter,
+        ):
+            webapp.get("/dashboard/database?table=participant")
+            render_args = renderer.call_args[1]
+            assert render_args["is_sandbox"] is False
 
-        active_config.extend({"mode": "sandbox", "recruiter": "mturk"})
-        webapp.get("/dashboard/database?table=participant")
-        render_args = renderer.call_args[1]
-        assert render_args["is_sandbox"] is True
+        recruiter.is_sandbox = True
+        with mock.patch(
+            "dallinger.experiment_server.dashboard.recruiters.from_config",
+            return_value=recruiter,
+        ):
+            webapp.get("/dashboard/database?table=participant")
+            render_args = renderer.call_args[1]
+            assert render_args["is_sandbox"] is True
 
     def test_output_with_custom_actions(self, a, active_config, mock_renderer):
         import json

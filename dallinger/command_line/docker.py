@@ -165,7 +165,7 @@ def remove_services_data():
 @click.option("--app", default=None, help="Experiment id")
 @require_exp_directory
 def sandbox(**kwargs):
-    """Deploy app using Heroku to the MTurk Sandbox."""
+    """Deploy app using Heroku in sandbox mode."""
     return _deploy_in_mode(mode="sandbox", **kwargs)
 
 
@@ -174,7 +174,7 @@ def sandbox(**kwargs):
 @click.option("--app", default=None, help="Experiment id")
 @require_exp_directory
 def deploy(**kwargs):
-    """Deploy app using Heroku to MTurk."""
+    """Deploy app using Heroku in live mode."""
     return _deploy_in_mode(mode="live", **kwargs)
 
 
@@ -289,14 +289,14 @@ REGISTRY_UNAUTHORIZED_HELP_TEXT = [
     "--sandbox",
     "mode",
     flag_value="sandbox",
-    help="Deploy to MTurk sandbox",
+    help="Deploy in sandbox mode",
     default=True,
 )
-@click.option("--live", "mode", flag_value="live", help="Deploy to the real MTurk")
+@click.option("--live", "mode", flag_value="live", help="Deploy in live mode")
 @click.option("--image", required=True, help="Name of the docker image to deploy")
 @click.option("--config", "-c", "config_options", nargs=2, multiple=True)
 def deploy_image(image_name, mode, config_options):
-    """Deploy Heroku app using a docker image and MTurk."""
+    """Deploy Heroku app using a docker image."""
     config = get_config(load=True)
     dallinger_uid = str(uuid.uuid4())
     config_dict = {

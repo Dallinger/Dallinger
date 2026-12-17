@@ -1146,7 +1146,6 @@ class TestSetupExperiment:
         assert found_in(os.path.join("templates", "error.html"), dst)
         assert found_in(os.path.join("templates", "error-complete.html"), dst)
         assert found_in(os.path.join("templates", "exit_recruiter.html"), dst)
-        assert found_in(os.path.join("templates", "exit_recruiter_mturk.html"), dst)
         assert found_in(os.path.join("templates", "launch.html"), dst)
 
         assert found_in(os.path.join("templates", "dashboard_lifecycle.html"), dst)
@@ -1154,7 +1153,6 @@ class TestSetupExperiment:
         assert found_in(os.path.join("templates", "dashboard_heroku.html"), dst)
         assert found_in(os.path.join("templates", "dashboard_home.html"), dst)
         assert found_in(os.path.join("templates", "dashboard_monitor.html"), dst)
-        assert found_in(os.path.join("templates", "dashboard_mturk.html"), dst)
 
         assert found_in(os.path.join("templates", "base", "ad.html"), dst)
         assert found_in(os.path.join("templates", "base", "consent.html"), dst)

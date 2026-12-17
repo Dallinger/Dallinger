@@ -4,11 +4,9 @@ import json
 import os
 import shutil
 import signal
-import sys
 import time
 import warnings
 import webbrowser
-from collections import Counter
 from functools import wraps
 from os.path import exists
 from pathlib import Path
@@ -44,7 +42,6 @@ from dallinger.deployment import (
     setup_experiment,
 )
 from dallinger.heroku.tools import HerokuApp, HerokuInfo
-from dallinger.mturk import MTurkService, MTurkServiceException
 from dallinger.notifications import (
     EmailConfig,
     MessengerError,
@@ -229,16 +226,6 @@ def debug(verbose, bot, proxy, no_browsers=False, exp_config=None):
     debugger.run()
 
 
-def _mturk_service_from_config(sandbox):
-    config = get_config(load=True)
-    return MTurkService(
-        aws_access_key_id=config.get("aws_access_key_id"),
-        aws_secret_access_key=config.get("aws_secret_access_key"),
-        region_name=config.get("aws_region"),
-        sandbox=sandbox,
-    )
-
-
 def prelaunch_db_bootstrapper(zip_path, log):
     def bootstrap_db(heroku_app, config):
         # Pre-populate the database if an archive was given
@@ -306,7 +293,7 @@ def fail_on_unsupported_urls(f):
 @fail_on_unsupported_urls
 @report_idle_after(21600)
 def sandbox(**kwargs):
-    """Deploy app using Heroku to the MTurk Sandbox."""
+    """Deploy app using Heroku in sandbox mode."""
     return _deploy_in_mode(mode="sandbox", **kwargs)
 
 
@@ -318,56 +305,8 @@ def sandbox(**kwargs):
 @fail_on_unsupported_urls
 @report_idle_after(21600)
 def deploy(**kwargs):
-    """Deploy app using Heroku to MTurk."""
+    """Deploy app using Heroku in live mode."""
     return _deploy_in_mode(mode="live", **kwargs)
-
-
-@dallinger.command()
-@click.option("--qualification")
-@click.option("--value")
-@click.option(
-    "--by_name",
-    is_flag=True,
-    flag_value=True,
-    help="Use a qualification name, not an ID",
-)
-@click.option("--notify", is_flag=True, flag_value=True, help="Notify worker by email")
-@click.option("--sandbox", is_flag=True, flag_value=True, help="Use the MTurk sandbox")
-@click.argument("workers", nargs=-1)
-def qualify(workers, qualification, value, by_name, notify, sandbox):
-    """Assign a qualification to 1 or more workers"""
-    if not (workers and qualification and value):
-        raise click.BadParameter(
-            "Must specify a qualification ID, value/score, and at least one worker ID"
-        )
-    mturk = _mturk_service_from_config(sandbox)
-    if by_name:
-        result = mturk.get_qualification_type_by_name(qualification)
-        if result is None:
-            raise click.BadParameter(
-                'No qualification with name "{}" exists.'.format(qualification)
-            )
-
-        qid = result["id"]
-    else:
-        qid = qualification
-
-    click.echo(
-        "Assigning qualification {} with value {} to {} worker{}...".format(
-            qid, value, len(workers), "s" if len(workers) > 1 else ""
-        )
-    )
-    for worker in workers:
-        if mturk.assign_qualification(qid, worker, int(value), notify=notify):
-            click.echo("{} OK".format(worker))
-
-    # print out the current set of workers with the qualification
-    results = list(mturk.get_workers_with_qualification(qid))
-
-    click.echo("{} workers with qualification {}:".format(len(results), qid))
-
-    for score, count in Counter([r["score"] for r in results]).items():
-        click.echo("{} with value {}".format(count, score))
 
 
 @dallinger.command()
@@ -414,11 +353,11 @@ def email_test():
 
 
 @dallinger.command()
-@click.option("--recruiter", default="mturk", required=True)
+@click.option("--recruiter", required=True)
 @click.option("--worker_id", required=True)
 @click.option("--email")
 @click.option("--dollars", required=True, type=float)
-@click.option("--sandbox", is_flag=True, flag_value=True, help="Use the MTurk sandbox")
+@click.option("--sandbox", is_flag=True, flag_value=True, help="Use sandbox mode")
 def compensate(recruiter, worker_id, email, dollars, sandbox):
     """Credit a specific worker by ID through their recruiter"""
     out = Output()
@@ -469,62 +408,6 @@ def compensate(recruiter, worker_id, email, dollars, sandbox):
 
 
 @dallinger.command()
-@click.option("--qualification")
-@click.option(
-    "--by_name",
-    is_flag=True,
-    flag_value=True,
-    help="Use a qualification name, not an ID",
-)
-@click.option(
-    "--reason",
-    default="Revoking automatically assigned Dallinger qualification",
-    help="Reason for revoking qualification",
-)
-@click.option("--sandbox", is_flag=True, flag_value=True, help="Use the MTurk sandbox")
-@click.argument("workers", nargs=-1)
-def revoke(workers, qualification, by_name, reason, sandbox):
-    """Revoke a qualification from 1 or more workers"""
-    if not (workers and qualification):
-        raise click.BadParameter(
-            "Must specify a qualification ID or name, and at least one worker ID"
-        )
-
-    mturk = _mturk_service_from_config(sandbox)
-    if by_name:
-        result = mturk.get_qualification_type_by_name(qualification)
-        if result is None:
-            raise click.BadParameter(
-                'No qualification with name "{}" exists.'.format(qualification)
-            )
-
-        qid = result["id"]
-    else:
-        qid = qualification
-
-    if not click.confirm(
-        '\n\nYou are about to revoke qualification "{}" '
-        "for these workers:\n\t{}\n\n"
-        "This will send an email to each of them from Amazon MTurk. "
-        "Continue?".format(qid, "\n\t".join(workers))
-    ):
-        click.echo("Aborting...")
-        return
-
-    for worker in workers:
-        if mturk.revoke_qualification(qid, worker, reason):
-            click.echo(
-                'Revoked qualification "{}" from worker "{}"'.format(qid, worker)
-            )
-
-    # print out the current set of workers with the qualification
-    results = list(mturk.get_workers_with_qualification(qid))
-    click.echo(
-        'There are now {} workers with qualification "{}"'.format(len(results), qid)
-    )
-
-
-@dallinger.command()
 @click.option("--app", default=None, callback=verify_id, help="Experiment id")
 def hibernate(app):
     """Pause an experiment and remove costly resources."""
@@ -547,12 +430,6 @@ def hibernate(app):
         heroku_app.addon_destroy(addon)
 
 
-def _current_hits(service, app):
-    if app is not None:
-        return service.get_hits(hit_filter=lambda h: h.get("annotation") == app)
-    return service.get_hits()
-
-
 def prolific_check(recruiter, sandbox):
     if recruiter == "prolific":
         assert sandbox is False, "Prolific does not have a sandbox mode"
@@ -564,11 +441,11 @@ def prolific_check(recruiter, sandbox):
     "--sandbox",
     is_flag=True,
     flag_value=True,
-    help="Look for HITs in the MTurk sandbox rather than the live/production environment",
+    help="Look for studies/HITs in sandbox mode rather than live/production",
 )
-@click.option("--recruiter", default="mturk", help="Experiment id")
+@click.option("--recruiter", default="prolific", help="Recruiter name")
 def hits(app, sandbox, recruiter):
-    """List all HITs for the recruiter account or for a specific experiment id."""
+    """List all studies/HITs for the recruiter account or for a specific experiment id."""
     if app is not None:
         verify_id(None, "--app", app)
     prolific_check(recruiter, sandbox)
@@ -577,16 +454,16 @@ def hits(app, sandbox, recruiter):
 
 
 @dallinger.command()
-@click.option("--hit_id", default=None, help="MTurk HIT ID")
+@click.option("--hit_id", default=None, help="Study/HIT ID")
 @click.option(
     "--sandbox",
     is_flag=True,
     flag_value=True,
-    help="Look for HITs in the MTurk sandbox rather than the live/production environment",
+    help="Look for studies/HITs in sandbox mode rather than live/production",
 )
-@click.option("--recruiter", default="mturk", help="Experiment id")
+@click.option("--recruiter", default="prolific", help="Recruiter name")
 def hit_details(hit_id, sandbox, recruiter):
-    """Print the details of a specific HIT for a recruiter."""
+    """Print the details of a specific study/HIT for a recruiter."""
     prolific_check(recruiter, sandbox)
     rec = by_name(recruiter)
     details = rec.hit_details(hit_id, sandbox)
@@ -594,17 +471,17 @@ def hit_details(hit_id, sandbox, recruiter):
 
 
 @dallinger.command()
-@click.option("--hit_id", default=None, help="MTurk HIT ID")
+@click.option("--hit_id", default=None, help="Study/HIT ID")
 @click.option(
     "--sandbox",
     is_flag=True,
     flag_value=True,
-    help="Look for HITs in the MTurk sandbox rather than the live/production environment",
+    help="Look for studies/HITs in sandbox mode rather than live/production",
 )
-@click.option("--recruiter", default="mturk", help="Experiment id")
+@click.option("--recruiter", default="prolific", help="Recruiter name")
 @click.option("--path", default=None, help="Filename/path for the qualification file")
 def copy_qualifications(hit_id, sandbox, recruiter, path):
-    """Copy qualifications from an existing HIT and save them to a JSON file."""
+    """Copy qualifications from an existing study/HIT and save them to a JSON file."""
     prolific_check(recruiter, sandbox)
     rec = by_name(recruiter)
     if path is None:
@@ -620,130 +497,10 @@ def copy_qualifications(hit_id, sandbox, recruiter, path):
 
 
 @dallinger.command()
-@click.option("--hit_id", default=None, help="MTurk HIT ID")
-@click.option("--app", default=None, help="Experiment ID")
-@click.option(
-    "--sandbox",
-    is_flag=True,
-    flag_value=True,
-    help="Look for HITs in the MTurk sandbox rather than the live/production environment",
-)
-def expire(hit_id, app, sandbox, exit=True):
-    """Expire (set to "Reviewable") an MTurk HIT by specifying a HIT ID, or by
-    specifying a Dallinger experiment ID, in which case HITs with the experiment
-    ID in their ``annotation`` field will be expired.
-    """
-    if (hit_id and app) or not (hit_id or app):
-        raise click.BadParameter("Must specify --hit_id or --app, but not both.")
-    if app is not None:
-        verify_id(None, "--app", app)
-    service = _mturk_service_from_config(sandbox)
-
-    # Assemble the list of HITs to expire
-    if hit_id:
-        targets = [hit_id]
-    else:  # Find HITs based on --app value
-        targets = [
-            h["id"]
-            for h in service.get_hits(hit_filter=lambda h: h.get("annotation") == app)
-        ]
-
-    success = []
-    failures = []
-    for hit_id in targets:
-        try:
-            service.expire_hit(hit_id=hit_id)
-            success.append(hit_id)
-        except MTurkServiceException:
-            failures.append(hit_id)
-    out = Output()
-    if success:
-        out.log(
-            "Expired {} hit[s] (which may have already been expired): {}".format(
-                len(success), ", ".join(success)
-            )
-        )
-    if failures:
-        out.log(
-            "Could not expire {} hit[s]: {}".format(len(failures), ", ".join(failures))
-        )
-    if not success and not failures:
-        out.error("Failed to find any matching HITs on MTurk.")
-        if not sandbox:
-            out.log(
-                "If this experiment was run in the MTurk sandbox, use:\n"
-                "  `dallinger expire --sandbox --app {}`".format(app),
-                chevrons=False,
-            )
-        out.log("You can run `dallinger hits` to help troubleshoot.", chevrons=False)
-    if exit and not success:
-        sys.exit(1)
-
-
-@dallinger.command()
-@click.option("--hit_id", required=True)
-@click.option("--assignments", required=True, type=int)
-@click.option("--duration_hours", type=float)
-@click.option(
-    "--sandbox", is_flag=True, flag_value=True, help="HIT is in the MTurk sandbox"
-)
-def extend_mturk_hit(hit_id, assignments, duration_hours, sandbox):
-    """Add assignments, and optionally time, to an existing MTurk HIT."""
-    out = Output()
-    config = get_config(load=True)
-    mode = "sandbox" if sandbox else "live"
-    assignments_presented = "assignments" if assignments > 1 else "assignment"
-    duration_presented = duration_hours or 0.0
-
-    with config.override({"mode": mode}):
-        if not click.confirm(
-            "\n\nYou are about to add {:.1f} hours and {} {} to {} HIT {}.\n"
-            "Continue?".format(
-                duration_presented, assignments, assignments_presented, mode, hit_id
-            )
-        ):
-            out.log("Aborting...")
-            return
-
-        service = _mturk_service_from_config(sandbox)
-        try:
-            hit_info = service.extend_hit(
-                hit_id=hit_id, number=assignments, duration_hours=duration_hours
-            )
-        except MTurkServiceException as ex:
-            out.error(
-                "HIT extension failed with the following error:\n{}".format(ex),
-            )
-            return
-
-    out.log("Updated HIT Details")
-    out.log(
-        render_rich_table([[key, value] for key, value in hit_info.items()]),
-        chevrons=False,
-    )
-
-
-@dallinger.command()
 @click.option("--app", default=None, callback=verify_id, help="Experiment id")
 @click.confirmation_option(prompt="Are you sure you want to destroy the app?")
-@click.option(
-    "--expire-hit/--no-expire-hit",
-    flag_value=True,
-    default=True,
-    prompt="Would you like to expire all MTurk HITs associated with this experiment id?",
-    help="Expire any MTurk HITs associated with this experiment.",
-)
-@click.option(
-    "--sandbox",
-    is_flag=True,
-    flag_value=True,
-    help="Is the app running in the sandbox?",
-)
-@click.pass_context
-def destroy(ctx, app, expire_hit, sandbox):
+def destroy(app):
     """Tear down an experiment server."""
-    if expire_hit:
-        ctx.invoke(expire, app=app, sandbox=sandbox, exit=False)
     HerokuApp(app).destroy()
 
 
@@ -846,7 +603,6 @@ def monitor(app):
     """Set up application monitoring."""
     heroku_app = HerokuApp(dallinger_uid=app)
     webbrowser.open(heroku_app.dashboard_url)
-    webbrowser.open("https://requester.mturk.com/mturk/manageHITs")
     heroku_app.open_logs()
     check_call(["open", heroku_app.db_uri])
     while _keep_running():

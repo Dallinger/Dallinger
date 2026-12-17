@@ -507,7 +507,6 @@ def verify_no_conflicts(verbose=True):
     reserved_files = [
         os.path.join("templates", "error.html"),
         os.path.join("templates", "error-complete.html"),
-        os.path.join("templates", "exit_recruiter_mturk.html"),
         os.path.join("templates", "launch.html"),
         os.path.join("static", "css", "dallinger.css"),
         os.path.join("static", "scripts", "dallinger2.js"),

@@ -160,8 +160,6 @@ default_keys = (
     ("loglevel", int, []),
     ("loglevel_worker", int, []),
     ("mode", str, []),
-    ("mturk_qualification_blocklist", str, ["qualification_blacklist"]),
-    ("mturk_qualification_requirements", str, [], False, [is_valid_json]),
     ("num_dynos_web", int, []),
     ("num_dynos_worker", int, []),
     ("organization_name", str, []),
@@ -751,6 +749,15 @@ def raise_invalid_key_error(key):
             + "Note that base_payment is written in terms of the base unit for the currency, "
             + "not in cents. So, if your prolific_reward_cents was originally set to 50, "
             + "then you should set your base_payment to 0.5."
+        )
+    elif key in (
+        "mturk_qualification_blocklist",
+        "qualification_blacklist",
+        "mturk_qualification_requirements",
+    ):
+        error_text = (
+            f"The '{key}' config variable has been removed because Amazon "
+            "Mechanical Turk permanently closed on September 30, 2026."
         )
     raise KeyError(error_text)
 

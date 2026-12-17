@@ -1,4 +1,4 @@
-[MTurk]
+[Recruiter]
 title = Stroop task
 description = Judge the color of a series of words.
 keywords = Perception, Psychology

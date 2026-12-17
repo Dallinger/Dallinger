@@ -4,12 +4,10 @@ import logging
 import os
 import re
 from copy import deepcopy
-from datetime import datetime, timedelta
 from typing import Optional, Union
 from urllib.parse import urlencode
 
 import bs4
-import timeago
 from ansi2html import Ansi2HTMLConverter
 from flask import (
     Blueprint,
@@ -27,7 +25,6 @@ from flask_login.utils import login_url as make_login_url
 from flask_wtf import FlaskForm
 from jinja2.utils import htmlsafe_json_dumps
 from pygtail import Pygtail
-from tzlocal import get_localzone
 from wtforms import BooleanField, HiddenField, PasswordField, StringField, SubmitField
 from wtforms.validators import DataRequired, ValidationError
 
@@ -256,7 +253,6 @@ dashboard_tabs = DashboardTabs(
     [
         DashboardTab("Config", "dashboard.dashboard_index"),
         DashboardTab("Heroku", "dashboard.dashboard_heroku"),
-        DashboardTab("MTurk", "dashboard.dashboard_mturk"),
         DashboardTab("Monitoring", "dashboard.dashboard_monitoring"),
         DashboardTab("Lifecycle", "dashboard.dashboard_lifecycle"),
         DashboardTab("Database", "dashboard.dashboard_database", database_children),
@@ -441,204 +437,6 @@ def dashboard_heroku():
     return render_template("dashboard_heroku.html", links=links)
 
 
-tz = get_localzone()
-
-
-def when_with_relative_time(dt):
-    now = datetime.now().replace(tzinfo=tz)
-    formatted = dt.strftime("%a %b %-d")
-    return "{} ({})".format(formatted, timeago.format(dt, now))
-
-
-class NotUsingMTurkRecruiter(Exception):
-    """The experiment does not use the MTurk Recruiter"""
-
-
-class MTurkDataSource:
-    def __init__(self, recruiter):
-        self._recruiter = recruiter
-        try:
-            self._mturk = recruiter.mturkservice
-        except AttributeError:
-            raise NotUsingMTurkRecruiter()
-
-    @property
-    def is_sandbox(self):
-        return self._recruiter.is_sandbox
-
-    @property
-    def _mturk_root(self):
-        if self.is_sandbox:
-            return "https://requestersandbox.mturk.com"
-        return "https://requester.mturk.com"
-
-    @property
-    def account_balance(self):
-        return self._mturk.account_balance()
-
-    @property
-    def ad_url(self):
-        hit_id = self._recruiter.current_hit_id()
-        template = "{}&assignmentId=ASSIGNMENT_ID_NOT_AVAILABLE&hitId={}"
-        if hit_id is not None:
-            return template.format(self._recruiter.ad_url, hit_id)
-
-    @property
-    def current_hit(self):
-        hit_id = self._recruiter.current_hit_id()
-        logger.info("HIT is: {}".format(hit_id))
-        if hit_id is not None:
-            return self._mturk.get_hit(hit_id)
-
-    @property
-    def requester_url(self):
-        return "{}/manage".format(self._mturk_root)
-
-    @property
-    def qualification_types_url(self):
-        return "{}/qualification_types".format(self._mturk_root)
-
-
-_fake_hit_data = {
-    "annotation": None,
-    "assignments_available": 1,
-    "assignments_completed": 0,
-    "assignments_pending": 0,
-    "created": (datetime.now() - timedelta(minutes=10)).replace(tzinfo=tz),
-    "description": "Fake HIT Description",
-    "expiration": (datetime.now() + timedelta(hours=6)).replace(tzinfo=tz),
-    "id": "3X7837UUADRXYCA1K7JAJLKC66DJ60",
-    "keywords": ["testkw1", "testkw2"],
-    "max_assignments": 1,
-    "qualification_type_ids": ["000000000000000000L0", "00000000000000000071"],
-    "review_status": "NotReviewed",
-    "reward": 0.01,
-    "status": "Assignable",
-    "title": "Fake HIT Title",
-    "type_id": "3V76OXST9SAE3THKN85FUPK7730050",
-    "worker_url": "https://workersandbox.mturk.com/projects/3V76OXST9SAE3THKN85FUPK7730050/tasks",
-}
-
-
-class FakeMTurkDataSource:
-    account_balance = 1234.5
-    ad_url = "http://unicodesnowmanforyou.com/"
-    requester_url = "https://fakerequesterurl.com"
-    qualification_types_url = "https://fakequalificationtypes.com"
-    is_sandbox = True
-
-    def __init__(self):
-        self.current_hit = _fake_hit_data.copy()
-
-
-class MTurkDashboardInformation:
-    def __init__(self, config, data_source):
-        self._config = config
-        self._source = data_source
-
-    @property
-    def hit(self):
-        return self._source.current_hit
-
-    @property
-    def hit_info(self):
-        hit = self.hit
-        if hit is not None:
-            return {
-                "HIT Id": hit["id"],
-                "Title": hit["title"],
-                "Keywords": ", ".join(hit["keywords"]),
-                "Base payment": "${:.2f}".format(hit["reward"]),
-                "Description": hit["description"],
-                "Creation time": when_with_relative_time(hit["created"]),
-                "Expiration time": when_with_relative_time(hit["expiration"]),
-                "Assignments requested": hit["max_assignments"],
-                "Assignments available": hit["assignments_available"],
-                "Assignments completed": hit["assignments_completed"],
-                "Assignments pending": hit["assignments_pending"],
-            }
-
-    @property
-    def hit_expiration_isoformat(self):
-        hit = self.hit
-        if hit is not None:
-            return self.hit["expiration"].strftime("%Y-%m-%dT%H:%M")
-
-    @property
-    def is_sandbox(self):
-        return self._source.is_sandbox
-
-    @property
-    def account_balance(self):
-        return "${:.2f}".format(self._source.account_balance)
-
-    @property
-    def last_updated(self):
-        return datetime.now().strftime("%X")
-
-    @property
-    def ad_url(self):
-        return self._source.ad_url
-
-    @property
-    def requester_url(self):
-        return self._source.requester_url
-
-    @property
-    def qualification_types_url(self):
-        return self._source.qualification_types_url
-
-    @property
-    def expire_command(self):
-        app_id = self._config.get("id")
-        sandbox_option = " --sandbox " if self._source.is_sandbox else " "
-        return "dallinger expire{}--app {}".format(sandbox_option, app_id)
-
-
-def mturk_data_source(config):
-    recruiter = recruiters.from_config(config)
-    try:
-        return MTurkDataSource(recruiter)
-    except NotUsingMTurkRecruiter:
-        if config.get("mode") == "debug":
-            flash(
-                "Debug mode: Fake MTurk information provided for testing only.",
-                "warning",
-            )
-            return FakeMTurkDataSource()
-        else:
-            raise
-
-
-@dashboard.route("/mturk")
-@login_required
-def dashboard_mturk():
-    config = get_config()
-    try:
-        data_source = mturk_data_source(config)
-    except NotUsingMTurkRecruiter:
-        flash("This experiment does not use the MTurk Recruiter.", "danger")
-        return render_template(
-            "dashboard_mturk.html", title="MTurk Dashboard", data=None
-        )
-
-    helper = MTurkDashboardInformation(config, data_source)
-
-    data = {
-        "account_balance": helper.account_balance,
-        "ad_url": helper.ad_url,
-        "hit_info": helper.hit_info,
-        "hit_expiration": helper.hit_expiration_isoformat,
-        "last_updated": helper.last_updated,
-        "requester_url": helper.requester_url,
-        "is_sandbox": helper.is_sandbox,
-        "qualification_types_url": helper.qualification_types_url,
-        "expire_command": helper.expire_command,
-    }
-
-    return render_template("dashboard_mturk.html", title="MTurk Dashboard", data=data)
-
-
 @dashboard.route("/auto_recruit/<bool_val>", methods=["POST"])
 @login_required
 def auto_recruit(bool_val):
@@ -705,17 +503,8 @@ def init_db():
 @login_required
 def dashboard_lifecycle():
     config = get_config()
-
-    try:
-        mturk = MTurkDashboardInformation(config, mturk_data_source(config))
-    except NotUsingMTurkRecruiter:
-        mturk = None
-
-    sandbox_option = " --sandbox " if config.get("mode") == "sandbox" else " "
     data = {
         "heroku_app_id": config.get("heroku_app_id_root"),
-        "expire_command": mturk.expire_command if mturk else None,
-        "sandbox_option": sandbox_option,
     }
 
     return render_template(
