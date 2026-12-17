@@ -105,6 +105,13 @@ def run_status_check():
     )
 
     for nick, participants in participants_by_recruiter_nick.items():
+        if is_removed_recruiter(nick):
+            logger.warning(
+                "Skipping status check for %d participant(s) from removed recruiter %r.",
+                len(participants),
+                nick,
+            )
+            continue
         recruiter = by_name(nick)
         recruiter.verify_status_of(participants)
         session.commit()
@@ -1610,9 +1617,14 @@ _MTURK_REMOVED_MESSAGE = (
 )
 
 
+def is_removed_recruiter(name):
+    """Return True if ``name`` refers to a removed MTurk recruiter."""
+    return isinstance(name, str) and name.lower() in _REMOVED_MTURK_RECRUITERS
+
+
 def _check_removed_recruiter(name):
     """Raise NotImplementedError if ``name`` refers to a removed MTurk recruiter."""
-    if isinstance(name, str) and name.lower() in _REMOVED_MTURK_RECRUITERS:
+    if is_removed_recruiter(name):
         raise NotImplementedError(_MTURK_REMOVED_MESSAGE)
 
 

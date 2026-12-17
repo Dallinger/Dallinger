@@ -1,11 +1,6 @@
 {% extends "base/dashboard.html" %}
 {% block stylesheets %}
 <link rel="stylesheet" type="text/css" href="https://cdn.datatables.net/v/bs5/dt-1.13.11/b-2.4.2/b-html5-2.4.2/b-print-2.4.2/fh-3.4.0/r-2.5.0/sp-2.3.1/sl-1.7.0/datatables.min.css"/>
-<style type="text/css">
-  #copy-result { margin-top: 2em; }
-  #copy-command { font-family: monospace; }
-  #copy-command-button { display: inline-block; overflow: hidden; height: 0; width: 0; border: none;}
-</style>
 {% endblock %}
 {% block body %}
 <h1>{{ title }}</h1>
@@ -45,35 +40,8 @@
         }, 500);
       };
       const eraseMessages = function() {
-        $('div.alert, #copy-container').remove();
+        $('div.alert').remove();
       }
-
-      const copyBox = function(command) {
-        const $copyContainer = $('<div id="copy-container"/>');
-        const $copyButton = $('<button type="button" id="copy-command-button">Copy CLI command to clipboard</button>');
-        const $copyResult = $('<div id="copy-result" class="alert alert-success invisible"><strong>Dallinger CLI command copied to clipboard!</strong></div');
-        const $copyBox = $('<div id="copy-command"></div>');
-
-        $copyContainer.append($copyButton).append($copyResult);
-        $copyResult.append($copyBox)
-        $copyContainer.insertAfter($('.dt-buttons'));
-
-        const commandCB = new ClipboardJS('#copy-command-button', {
-          text: trigger => {return command;}
-        });
-        commandCB.on("success", e => {
-          $copyBox.text(e.text);
-          $copyResult.removeClass("invisible");
-        });
-        commandCB.on("error", e => {
-          $copyResult.removeClass("invisible");
-          $copyResult.find('> strong').text('Could not copy command to clibpoard!');
-          $copyResult.removeClass('alert-success').addClass('alert-warning');
-        });
-        window.setTimeout(function () {
-          $copyButton.click();
-        }, 100);
-      };
 
       $.fn.dataTable.ext.buttons.export_json = {
         text: 'Download as JSON',

@@ -1176,3 +1176,98 @@ class TestMultiRecruiter:
             recruiter.close_recruitment()
             f1.assert_called_once()
             f2.assert_called_once()
+
+
+class TestProlificHitsFiltering:
+    def test_prolific_hits_filters_by_app_annotation(self, active_config, capsys):
+        from dallinger.prolific import ProlificService
+        from dallinger.recruiters import ProlificRecruiter
+
+        active_config.extend(
+            {"prolific_api_token": "tok", "prolific_api_version": "v1"}
+        )
+        service = ProlificService(
+            api_token="tok",
+            api_version="v1",
+            referer_header="https://example.com",
+        )
+        fake_response = {
+            "results": [
+                {
+                    "id": "study-1",
+                    "name": "Study One",
+                    "internal_name": "app-1",
+                    "status": "ACTIVE",
+                    "date_created": "2026-01-01T00:00:00Z",
+                },
+                {
+                    "id": "study-2",
+                    "name": "Study Two",
+                    "internal_name": "app-2",
+                    "status": "ACTIVE",
+                    "date_created": "2026-01-02T00:00:00Z",
+                },
+            ]
+        }
+        recruiter = ProlificRecruiter()
+        with (
+            mock.patch.object(service, "_req", return_value=fake_response),
+            mock.patch.object(recruiter, "load_service", return_value=service),
+        ):
+            recruiter.hits(app="app-2", sandbox=False)
+
+        out = capsys.readouterr().out
+        assert "study-2" in out
+        assert "study-1" not in out
+
+
+class TestRemovedRecruiterReconciliation:
+    def test_run_status_check_skips_historical_mturk_participants(self):
+        from dallinger.recruiters import run_status_check
+
+        old_p = mock.Mock(recruiter_id="mturk")
+        active_p = mock.Mock(recruiter_id="hotair")
+        active_recruiter = mock.Mock()
+
+        with (
+            mock.patch("dallinger.recruiters.session") as mock_session,
+            mock.patch(
+                "dallinger.recruiters.by_name", return_value=active_recruiter
+            ) as mock_by_name,
+        ):
+            mock_session.query.return_value.all.return_value = [old_p, active_p]
+            run_status_check()
+
+        mock_by_name.assert_called_once_with("hotair")
+        active_recruiter.verify_status_of.assert_called_once_with([active_p])
+
+    def test_clock_run_check_skips_historical_mturk_participants(self, active_config):
+        from datetime import datetime, timedelta
+
+        from dallinger.heroku.clock import run_check
+
+        reference_time = datetime.now()
+        old_p = mock.Mock(
+            id=1,
+            status="working",
+            recruiter_id="mturk",
+            creation_time=reference_time - timedelta(hours=10),
+        )
+        active_p = mock.Mock(
+            id=2,
+            status="working",
+            recruiter_id="hotair",
+            creation_time=reference_time - timedelta(hours=10),
+        )
+        active_recruiter = mock.Mock()
+        active_config.extend({"duration": 0.1})
+
+        with mock.patch(
+            "dallinger.heroku.clock.recruiters.by_name", return_value=active_recruiter
+        ) as mock_by_name:
+            run_check([old_p, active_p], active_config, reference_time)
+
+        mock_by_name.assert_called_once_with("hotair")
+        active_recruiter.notify_duration_exceeded.assert_called_once_with(
+            [active_p], reference_time
+        )

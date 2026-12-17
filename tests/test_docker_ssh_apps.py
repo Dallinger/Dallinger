@@ -220,6 +220,26 @@ def test_deploy_rejects_a_reserved_app_name_from_the_archive(monkeypatch, tmp_pa
         )
 
 
+@pytest.mark.parametrize("mode", ["sandbox", "live"])
+def test_deploy_in_mode_validates_effective_mode_before_provisioning(
+    monkeypatch, active_config, mode
+):
+    hosts = {"test-server": {"host": "lab.example"}}
+    active_config.extend({"mode": "debug", "recruiter": ""})
+    ensure_root = mock.Mock()
+    monkeypatch.setattr(docker_ssh_module, "CONFIGURED_HOSTS", hosts)
+    monkeypatch.setattr(docker_ssh_module, "get_experiment_files", lambda path: [])
+    monkeypatch.setattr(docker_ssh_module, "get_config", lambda load: active_config)
+    monkeypatch.setattr(docker_ssh_module, "ensure_root_domain_ready", ensure_root)
+
+    with pytest.raises(ValueError, match="No recruiter configured"):
+        docker_ssh_module._deploy_in_mode(
+            **_deploy_kwargs(mode=mode, allow_private_ip=True)
+        )
+
+    ensure_root.assert_not_called()
+
+
 def test_cloudflare_error_prints_one_error_line(monkeypatch):
     from click.testing import CliRunner
 

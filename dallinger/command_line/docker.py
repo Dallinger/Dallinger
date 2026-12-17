@@ -293,7 +293,12 @@ REGISTRY_UNAUTHORIZED_HELP_TEXT = [
     default=True,
 )
 @click.option("--live", "mode", flag_value="live", help="Deploy in live mode")
-@click.option("--image", required=True, help="Name of the docker image to deploy")
+@click.option(
+    "--image",
+    "image_name",
+    required=True,
+    help="Name of the docker image to deploy",
+)
 @click.option("--config", "-c", "config_options", nargs=2, multiple=True)
 def deploy_image(image_name, mode, config_options):
     """Deploy Heroku app using a docker image."""
@@ -438,6 +443,7 @@ def deploy_heroku_docker(log, verbose=True, app=None, exp_config=None):
         local_checks=False,
         experiment_files=get_experiment_files(),
     )
+    run_pre_launch_checks(config=config)
     # Register the experiment using all configured registration services.
     if config.get("mode") == "live":
         log("Registering the experiment on configured services...")

@@ -196,7 +196,7 @@ class TestAdvertisement:
 
     def test_accepts_any_hitId_and_assignmentId(self, webapp):
         resp = webapp.get("/ad?hitId=foo&assignmentId=bar")
-        assert b"Thanks for accepting this HIT." in resp.data
+        assert b"Thanks for accepting this study." in resp.data
 
     def test_checks_normalize_entry_info(self, webapp):
         with mock.patch(
@@ -209,7 +209,7 @@ class TestAdvertisement:
                 "entry_information": args[-1],
             }
             resp = webapp.get("/ad?some_random_info=1")
-            assert b"Thanks for accepting this HIT." in resp.data
+            assert b"Thanks for accepting this study." in resp.data
             normalizer.assert_called_once_with({"some_random_info": "1"})
 
     def test_checks_browser_exclusion_rules(self, webapp, active_config):
@@ -246,7 +246,7 @@ class TestAdvertisement:
         )
 
         assert resp.status_code == 200
-        assert b"Thanks for accepting this HIT." in resp.data
+        assert b"Thanks for accepting this study." in resp.data
 
     def test_generate_tokens_redirects(self, webapp):
         resp = webapp.get("/ad?generate_tokens=1")

@@ -158,7 +158,9 @@ To override experiment parameters you can use the ``-c`` option:
 
     dallinger docker deploy-image --image ghcr.io/dallinger/dallinger/bartlett1932@sha256:eaf27845dde7dc74e361dde1a9e90f61e82fa78de57228927672058244a534a3 -c recruiter hotair
 
-The above will use the ``hotair`` recruiter.
+The above will use the ``hotair`` recruiter. Outside debug mode, the image's
+``config.txt`` must configure a recruiter or you must pass one with
+``-c recruiter <name>``.
 
 
 Deploying an experiment on a server

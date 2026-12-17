@@ -1534,6 +1534,14 @@ class TestDeploySandboxSharedSetupNoExternalCalls:
         dsss(log=mock.Mock())
         heroku_mock.bootstrap.assert_called_once()
 
+    def test_missing_recruiter_fails_before_heroku_bootstrap(
+        self, dsss, heroku_mock, active_config
+    ):
+        active_config.extend({"mode": "sandbox", "recruiter": ""})
+        with pytest.raises(ValueError, match="No recruiter configured"):
+            dsss(log=mock.Mock())
+        heroku_mock.bootstrap.assert_not_called()
+
     def test_legacy_assembly_uses_exact_legacy_git_add(
         self, dsss, heroku_mock, fake_git
     ):

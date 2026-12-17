@@ -376,8 +376,8 @@ def hibernate(app):
 
 
 def prolific_check(recruiter, sandbox):
-    if recruiter == "prolific":
-        assert sandbox is False, "Prolific does not have a sandbox mode"
+    if recruiter == "prolific" and sandbox:
+        raise click.UsageError("Prolific does not have a sandbox mode")
 
 
 @dallinger.command()
@@ -399,7 +399,7 @@ def hits(app, sandbox, recruiter):
 
 
 @dallinger.command()
-@click.option("--hit_id", default=None, help="Study/HIT ID")
+@click.option("--hit_id", required=True, help="Study/HIT ID")
 @click.option(
     "--sandbox",
     is_flag=True,
@@ -416,7 +416,7 @@ def hit_details(hit_id, sandbox, recruiter):
 
 
 @dallinger.command()
-@click.option("--hit_id", default=None, help="Study/HIT ID")
+@click.option("--hit_id", required=True, help="Study/HIT ID")
 @click.option(
     "--sandbox",
     is_flag=True,
@@ -431,7 +431,10 @@ def copy_qualifications(hit_id, sandbox, recruiter, path):
     rec = by_name(recruiter)
     if path is None:
         path = rec.default_qualification_name
-    assert path.endswith(".json"), "Qualification path must be a json file"
+    if not path.endswith(".json"):
+        raise click.BadParameter(
+            "Qualification path must be a json file", param_hint="--path"
+        )
     if exists(path):
         if not click.confirm(f"Overwrite existing qualification file: {path}?"):
             click.echo("Aborting...")

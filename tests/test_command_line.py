@@ -1378,6 +1378,47 @@ class TestHits:
         with pytest.raises(ValueError, match="No recruiter configured"):
             run_pre_launch_checks(config=active_config)
 
+    def test_hits_sandbox_rejected_with_usage_error_for_prolific(self, hits):
+        result = CliRunner().invoke(hits, ["--sandbox"])
+        assert result.exit_code == 2
+        assert "Prolific does not have a sandbox mode" in result.output
+
+    def test_hit_details_requires_hit_id(self):
+        from dallinger.command_line import hit_details
+
+        result = CliRunner().invoke(hit_details, [])
+        assert result.exit_code == 2
+        assert "--hit_id" in result.output
+
+    def test_copy_qualifications_requires_hit_id(self):
+        from dallinger.command_line import copy_qualifications
+
+        result = CliRunner().invoke(copy_qualifications, [])
+        assert result.exit_code == 2
+        assert "--hit_id" in result.output
+
+    def test_docker_deploy_image_binds_image_option(self):
+        from dallinger.command_line.docker import deploy_image
+
+        with (
+            mock.patch("dallinger.command_line.docker.get_config") as mock_get_config,
+            mock.patch(
+                "dallinger.command_line.docker.Heroku3Client",
+                side_effect=RuntimeError("stop-before-network"),
+            ),
+            mock.patch("dallinger.command_line.docker.netrc.netrc") as mock_netrc,
+        ):
+            mock_cfg = mock.MagicMock()
+            mock_cfg.get.return_value = "val"
+            mock_cfg.__getitem__.return_value = "val"
+            mock_get_config.return_value = mock_cfg
+            mock_netrc.return_value.hosts = {"api.heroku.com": ("user", None, "pass")}
+            result = CliRunner().invoke(
+                deploy_image, ["--image", "ghcr.io/example/app:latest"]
+            )
+        assert isinstance(result.exception, RuntimeError)
+        assert "stop-before-network" in str(result.exception)
+
 
 @pytest.mark.usefixtures("patch_netrc")
 class TestApps:

@@ -43,6 +43,7 @@ For example, the following configuration is defined by `GridUniverse
 parameterized space of games for the study of human social behavior::
 
     [Recruiter]
+    recruiter = hotair
     title = Griduniverse
     description = Play a game
     base_payment = 1.00

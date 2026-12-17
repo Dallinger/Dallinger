@@ -443,10 +443,10 @@ class ProlificService:
             logger.info(self._unpublished_study_log_message.format(study_id=study_id))
             return draft
 
-    def get_hits(self):
+    def get_hits(self, hit_filter=None):
         """Get a list of all HITs in the account."""
         response = self._req(method="GET", endpoint="/studies/")
-        return [
+        hits = [
             {
                 "id": hit["id"],
                 "title": hit["name"],
@@ -458,6 +458,9 @@ class ProlificService:
             }
             for hit in response["results"]
         ]
+        if hit_filter is not None:
+            hits = [hit for hit in hits if hit_filter(hit)]
+        return hits
 
     def get_study(self, study_id: str) -> dict:
         """Fetch details of an existing Study"""

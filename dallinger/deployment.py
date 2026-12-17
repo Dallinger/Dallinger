@@ -341,6 +341,10 @@ def deploy_sandbox_shared_setup(
         experiment_files=experiment_files,
     )
 
+    from dallinger.command_line.utils import run_pre_launch_checks
+
+    run_pre_launch_checks(config=config)
+
     # Register the experiment using all configured registration services.
     if config.get("mode") == "live":
         log("Registering the experiment on configured services...")

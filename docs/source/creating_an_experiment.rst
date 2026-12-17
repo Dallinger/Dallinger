@@ -424,11 +424,10 @@ below to understand how to define the variable.
 ::
 
     [Recruiter]
+    recruiter = hotair
     title = pushbutton
     description = An experiment where the user has to press a button
-    keywords = Psychology
     base_payment = 1.00
-    lifetime = 24
     duration = 0.1
     contact_email_on_error = jsmith@smith.net
     browser_exclude_rule = MSIE, mobile, tablet

@@ -199,9 +199,10 @@ Recruitment (General)
     for this value; for example ``prolific``, ``cli``, ``hotair``, ``bots``,
     or ``multi``. Outside debug mode, a recruiter must be explicitly configured.
 
-    NOTE: when running in debug mode, the HotAir (``hotair``) recruiter will
-    always be used. The exception is if the ``--bots`` option is passed to
-    ``dallinger debug``, in which case the BotRecruiter will be used instead.
+    NOTE: when running in debug mode, the HotAir (``hotair``) recruiter is used
+    by default. Passing ``--bot`` to ``dallinger debug`` uses ``BotRecruiter``
+    instead, while ``prolific`` resolves to ``DevProlificRecruiter`` (a local
+    simulation) and ``multi`` uses ``MultiRecruiter``.
 
 ``recruiters`` *unicode - custom format*
     When using multiple recruiters in a single experiment run via the ``multi``
@@ -211,10 +212,10 @@ Recruitment (General)
 
     ``recruiters = [nickname 1]: [recruits], [nickname 2]: [recruits], etc.``
 
-    For example, to recruit 5 human participants via Prolific, and 5 bot participants,
+    For example, to recruit 5 human participants via the CLI recruiter, and 5 bot participants,
     the configuration would be:
 
-    ``recruiters = prolific: 5, bots: 5``
+    ``recruiters = cli: 5, bots: 5``
 
 
 AWS and Recruiter Parameters
@@ -531,9 +532,8 @@ Deployment Configuration
 
 ``clock_on`` *boolean*
     If the clock process is on, it will enable a task scheduler to run automated
-    background tasks. By default, a single task is registered which performs a
-    series of checks that ensure the integrity of the database. The configuration
-    option ``disable_when_duration_exceeded`` configures the behavior of that task.
+    background tasks, including periodic checks for overdue participants and
+    recruiter status synchronization.
 
 ``heroku_python_version`` *unicode*
     The python version to be used on Heroku deployments. The version specification will
