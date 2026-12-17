@@ -399,10 +399,9 @@ class Recruiter:
 
     def validate_config(self, **kwargs):
         """Validates config variables. Override this method for recruiter-specific validation."""
+        config = getattr(self, "config", None) or get_config()
         if not self.supports_delayed_publishing:
-            assert self.config.get(
-                "publish_experiment", self.publish_experiment_default
-            ), (
+            assert config.get("publish_experiment", self.publish_experiment_default), (
                 f"{type(self).__name__} does not support delayed experiment publishing. Set `publish_experiment=true` in your experiment config!"
             )
 
@@ -1655,6 +1654,14 @@ def class_from_config(config):
     type or None
         A Recruiter subclass, or None if ``debug_recruiter`` names an
         unknown recruiter.
+
+    Raises
+    ------
+    ValueError
+        If no recruiter is configured outside debug mode.
+    NotImplementedError
+        If ``recruiter`` or ``debug_recruiter`` names a removed MTurk
+        recruiter, or if ``recruiter`` names an unknown recruiter.
     """
     debug_mode = config.get("mode") == "debug"
     name = config.get("recruiter", None)

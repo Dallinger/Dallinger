@@ -20,11 +20,29 @@
   `Participant.recruiter` on imported historical rows with `recruiter_id="mturk"`
   now raises `NotImplementedError`.
 
+### Added
+
+- Added `dallinger.recruiters.is_removed_recruiter` to identify retired MTurk
+  recruiter names; background status and duration checks now skip historical
+  MTurk participant rows with a warning instead of aborting active recruiters.
+
+### Fixed
+
+- Fixed `dallinger hits --app` with `ProlificRecruiter` failing with a
+  `TypeError` by adding `hit_filter` support to `ProlificService.get_hits`.
+- Fixed `dallinger docker deploy-image --image` option binding (`image_name`).
+
 ### Changed
 
 - Changed the default `--recruiter` on `dallinger hits`, `dallinger hit-details`,
-  and `dallinger copy-qualifications` from `mturk` to `prolific`.
+  and `dallinger copy-qualifications` from `mturk` to `prolific`, made
+  `--hit_id` required on `hit-details` and `copy-qualifications`, and replaced
+  assertions on `--sandbox` (with Prolific) and `--path` (non-`.json`) with
+  Click usage/parameter errors.
 - `dallinger monitor` no longer opens the MTurk requester management page.
+- Pre-launch recruiter checks now also run inside `deploy_sandbox_shared_setup`
+  and `deploy_heroku_docker`, and `dallinger docker-ssh` applies the deployment
+  `mode` before running pre-launch checks.
 - Deprecated the MTurk-only configuration keys `us_only`, `approve_requirement`,
   `lifetime`, `keywords`, `disable_when_duration_exceeded`, and `whimsical`
   (they now emit deprecation warnings and have no effect).
@@ -47,6 +65,8 @@
   and `mturk_qualification_requirements` configuration keys.
 - Removed unused MTurk `ExperimentError` codes
   (`hit_assign_worker_id_not_set_in_mturk` and `already_started_exp_mturk`).
+- Removed the unused direct dependencies `timeago` and `tzlocal` from
+  `pyproject.toml`.
 - Removed the `mturk` and `mturkworker` pytest markers, `--mturkfull`,
   `tests/config.py.in`, and MTurk CI/tox jobs.
 

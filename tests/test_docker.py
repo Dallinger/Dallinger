@@ -193,6 +193,7 @@ def test_deploy_heroku_docker_pushes_without_reassembling(tmp_path, in_exp_confi
         mock.patch.object(
             docker_cli, "setup_experiment", return_value=("uid", str(tmp_path))
         ) as setup,
+        mock.patch.object(docker_cli, "run_pre_launch_checks"),
         mock.patch.dict(sys.modules, {"dallinger.docker.tools": fake_tools}),
         mock.patch.object(
             docker_cli, "push_image", side_effect=StopAfterPush
@@ -241,6 +242,7 @@ def test_deploy_heroku_docker_reports_the_configured_dashboard_login(
         mock.patch.object(
             docker_cli, "setup_experiment", return_value=("uid", str(tmp_path))
         ),
+        mock.patch.object(docker_cli, "run_pre_launch_checks"),
         mock.patch.dict(sys.modules, {"dallinger.docker.tools": mock.Mock()}),
         mock.patch.object(docker_cli, "push_image"),
         mock.patch.object(docker_cli, "heroku"),
