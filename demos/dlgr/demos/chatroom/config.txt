@@ -5,7 +5,7 @@ network = FullyConnected
 repeats = 1
 n = 2
 
-[MTurk]
+[Recruiter]
 title = Chatroom game
 description = Chat with other players.
 keywords = Chat

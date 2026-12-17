@@ -3,7 +3,7 @@ mode = sandbox
 auto_recruit = true
 num_participants = 2
 
-[MTurk]
+[Recruiter]
 title = Concentration game
 description = Play a round of the game Concentration.
 keywords = game, videogame, play

@@ -39,7 +39,7 @@ specify an alternative port when opening browser windows.
 sandbox
 ^^^^^^^
 
-Runs the experiment on MTurk's sandbox using Heroku as a server.
+Runs the experiment in sandbox mode using Heroku as a server.
 An optional ``--verbose`` flag prints more detailed logs to the command line.
 An optional ``--app <app>`` parameter specifies the experiment id. If not specified, a new
 unique experiment experiment id is automatically generated.
@@ -50,7 +50,7 @@ before starting recruitment.
 deploy
 ^^^^^^
 
-Runs the experiment live on MTurk using Heroku as a server. An optional
+Runs the experiment in live mode using Heroku as a server. An optional
 ``--verbose`` flag prints more detailed logs to the command line. An optional
 ``--bot`` flag forces the bot recruiter to be used, rather than the configured
 recruiter. An optional ``--app <app>`` parameter specifies the experiment id,
@@ -97,51 +97,18 @@ The test email will use ``dallinger_email_address`` as the sender and
 compensate
 ~~~~~~~~~~
 
-Compensate a worker a specific amount in US dollars. This is useful if something
-goes wrong with the experiment and you need to pay workers for their wasted
-time. Currently only the ``mturk`` recruiter is supported, and is the default,
-so doesn't need to be specified.
-
-For Mechanical Turk, compensation is acheived by:
-    1. Creating a unique qualification and assigning it to the worker
-    2. Creating a very simple HIT which is only visible to workers with this
-       qualification, using the dollar amount specified in the command as the
-       base payment
-    3. Automatically approving (and thus granting base payment) when the HIT
-       is submitted.
+Compensate a worker a specific amount through their recruiter. This is useful if
+something goes wrong with the experiment and you need to pay workers for their
+wasted time.
 
 Usage:
+    * ``--recruiter`` (required) - The recruiter nickname or class name
     * ``--worker_id`` (required) - The worker's identifier
     * ``--dollars`` (required) - The amount to pay, in US dollars
-    * ``--sandbox`` (optional flag) - If present, the compensation will be made
-      via the test platform (the MTurk Sandbox)
+    * ``--sandbox`` (optional flag) - Use sandbox mode
     * ``--email`` (optional) - An email address, which if present, will be
       used to notify the worker that they've been compensated
 
-
-qualify
-^^^^^^^
-
-Assign a Mechanical Turk qualification to one or more workers.
-This is useful when compensating workers if something goes wrong with
-the experiment. Requires a ``--qualification`` parameter, which is a
-qualification ID, (or, if the ``--by_name`` is used, a qualification name),
-value ``--value`` parameter, and a list of one or more worker IDs, passed at
-the end of the command. The optional ``--notify`` flag can be used to notify
-workers via email. You can also optionally specify the ``--sandbox`` flag to use
-the MTurk sandbox.
-
-revoke
-^^^^^^
-
-Revoke a Mechanical Turk qualification for one or more workers.
-This is useful when developing an experiment with "insider" participants,
-who would otherwise be prevented from accepting a HIT for an experiment
-they've already participated in.
-Requires a ``--qualification``, which is a qualification ID, (or, if
-the ``--by_name`` is used, a qualification name), an optional ``--reason``
-string, and a list of one or more MTurk worker IDs. You can also optionally
-specify the ``--sandbox`` flag to use the MTurk sandbox.
 
 hibernate
 ^^^^^^^^^
@@ -162,48 +129,16 @@ destroy
 ^^^^^^^
 
 Tear down an experiment server. A required ``--app <app>`` parameter
-specifies the experiment by its id. Optional ``--expire-hit`` flag
-can be provided to force expiration of MTurk HITs associated with the
-app (``--no-expire-hit`` can be used to disable HIT expiration). If app
-is sandboxed, you will need to use the ``--sandbox`` flag to expire HITs
-from the MTurk sandbox.
+specifies the experiment by its id.
 
 hits
 ^^^^
 
-List all MTurk HITs for your account based on your dallinger AWS configuration, or for a specific dallinger experiment by ID.
+List all studies/HITs for your recruiter account (defaulting to ``prolific``),
+or for a specific dallinger experiment by ID.
 
-By default, all your HITs will be displayed for either the MTurk sandbox
-(if the ``--sandbox`` flag is set) or production environment.
-To limit the output to HITs associated with a Dallinger experiment, specify the full experiment ID with the ``--app <app>`` flag.
-
-
-expire
-^^^^^^
-
-Expire (set to status ``Reviewable``) MTurk HITs.
-
-With the ``--app <experiment ID>`` parameter, the command will attempt
-to expire any HITs associtated with a specific experiment, based on the
-presence of this ID in the HIT's ``annotation`` field.
-With the ``--hit_id <HIT ID>`` parameter, the command will instead attempt to expire the specified HIT directly.
-An optional ``--sandbox`` flag indicates to look for HITs in the MTurk
-sandbox.
-Note that if a HIT already has the MTurk status ``Reviewable``, the
-command will still report a success (and there is no risk in
-running the command against an already-expired HIT).
-
-extend_mturk_hit
-^^^^^^^^^^^^^^^^
-
-Extend an MTurk HIT by a some number of assignments, and optionally, an
-additional number of hours.
-A required ``--hit_id`` parameter should contain
-the MTurk HIT Id, ``--assignments`` should contain the additional number of
-HIT assigments to create. To extend the duration of the HIT, also include
-a ``duration_hours`` parameter, which may be a decimal (``--duration_hours 2.5``
-is acceptable input.) If your HIT is in the MTurk sandbox, you must add a
-``--sandbox`` flag.
+To limit the output to studies associated with a Dallinger experiment, specify
+the full experiment ID with the ``--app <app>`` flag.
 
 apps
 ^^^^

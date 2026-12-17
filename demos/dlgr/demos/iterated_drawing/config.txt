@@ -2,7 +2,7 @@
 mode = sandbox
 auto_recruit = true
 
-[MTurk]
+[Recruiter]
 title = Remember the drawing
 description = View an image and then try to recreate it
 keywords = Psychology, drawing, images

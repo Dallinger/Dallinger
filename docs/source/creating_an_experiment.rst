@@ -412,7 +412,7 @@ specific parameters. Most of these parameters are described in the
 :doc:`configuration section <configuration>`.
 
 The parameter `mode` sets the experiment mode, which can be one of debug
-(local testing), sandbox (MTurk sandbox), and live (MTurk). `auto_recruit`
+(local testing), sandbox, and live. `auto_recruit`
 turns automatic participant recruitment on or off. `num_participants`
 sets the number of participants that will be recruited.
 
@@ -423,7 +423,7 @@ below to understand how to define the variable.
 
 ::
 
-    [MTurk]
+    [Recruiter]
     title = pushbutton
     description = An experiment where the user has to press a button
     keywords = Psychology
@@ -433,7 +433,7 @@ below to understand how to define the variable.
     contact_email_on_error = jsmith@smith.net
     browser_exclude_rule = MSIE, mobile, tablet
 
-The next section is for the `MTurk` configuration parameters. Again,
+The next section is for the recruiter configuration parameters. Again,
 those are all discussed in the configuration section. Note that many
 of the parameter values above came directly from the Cookiecutter
 template questions.
@@ -1091,11 +1091,9 @@ method by which we get experiment participants. For this, Dallinger uses a
 opening recruitment, closing recruitment, and recruiting new participants
 for the experiment.
 
-As you might already know, Dallinger works closely with Amazon's Mechanical
-Turk, which for the purposes of our experiments, you can think of as a
-crowdsourcing marketplace for experiment participants. The default
-Dallinger recruiter knows how to make experiments available for MTurk users,
-and how to recruit those users into an experiment.
+Dallinger integrates with online recruitment platforms such as Prolific.
+Your configured recruiter knows how to make experiments available to
+participants, and how to recruit those users into an experiment.
 
 An experiment's `recruit` method communicates with the recruiter to get the
 participants into its network:

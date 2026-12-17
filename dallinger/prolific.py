@@ -138,8 +138,6 @@ class ProlificService:
 
         See: https://docs.prolific.com/api-reference/submissions
 
-        This is roughly equivalent to an Assignment on MTurk.
-
         By default the result is translated to Dallinger assignment fields
         and a miss is a recruitment error. Pass ``translate=False`` to return
         the Prolific payload (including ``bonus_payments``) or ``None`` on a

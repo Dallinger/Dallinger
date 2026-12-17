@@ -116,7 +116,7 @@ General
 
 ``mode`` *unicode*
     Run the experiment in this mode. Options include ``debug`` (local testing),
-    ``sandbox`` (MTurk sandbox), and ``live`` (MTurk).
+    ``sandbox``, and ``live``.
 
 ``logfile`` *unicode*
     Where to write logs.
@@ -190,18 +190,16 @@ Recruitment (General)
 
 ``publish_experiment`` *bool*
     Whether the experiment should be published when deploying. By default this
-    variable is unset, in which case sensible defaults will be used: in
-    particular, MTurk studies are always published (because there is no way to
-    create an MTurk study without publishing it), whereas Prolific studies are
-    created as draft studies which later can be published via the Prolific web
-    UI. If ``publish_experiment`` is set to ``True``, then Prolific studies will
+    variable is unset, in which case Prolific studies are created as draft
+    studies which later can be published via the Prolific web UI. If
+    ``publish_experiment`` is set to ``True``, then Prolific studies will
     instead be automatically published upon deployment.
 
 ``recruiter`` *unicode*
     The recruiter class to use during the experiment run. While this can be a
     full class name, it is more common to use the class's ``nickname`` property
-    for this value; for example ``mturk``, ``prolific``, ``cli``, ``bots``,
-    or ``multi``.
+    for this value; for example ``prolific``, ``cli``, ``hotair``, ``bots``,
+    or ``multi``. Outside debug mode, a recruiter must be explicitly configured.
 
     NOTE: when running in debug mode, the HotAir (``hotair``) recruiter will
     always be used. The exception is if the ``--bots`` option is passed to
@@ -215,14 +213,14 @@ Recruitment (General)
 
     ``recruiters = [nickname 1]: [recruits], [nickname 2]: [recruits], etc.``
 
-    For example, to recruit 5 human participants via MTurk, and 5 bot participants,
+    For example, to recruit 5 human participants via Prolific, and 5 bot participants,
     the configuration would be:
 
-    ``recruiters = mturk: 5, bots: 5``
+    ``recruiters = prolific: 5, bots: 5``
 
 
-Amazon Mechanical Turk Recruitment
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+AWS and Recruiter Parameters
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 ``aws_access_key_id`` *unicode*
     AWS access key ID.
@@ -239,63 +237,45 @@ Amazon Mechanical Turk Recruitment
 ``assign_qualifications`` *boolean*
     A boolean which controls whether an experiment-specific qualification
     (based on the experiment ID), and a group qualification (based on the value
-    of ``group_name``) will be assigned to participants by the recruiter.
-    This feature assumes a recruiter which supports qualifications,
-    like the ``MTurkRecruiter``.
+    of ``group_name``) will be assigned to participants by recruiters that
+    support qualifications.
 
 ``group_name`` *unicode*
-    Assign a named qualification to workers who complete a HIT.
-
-``mturk_qualification_blocklist`` *unicode - comma seperated*
-    Comma-separated list of qualification names. Workers with qualifications in
-    this list will be prevented from viewing and accepting the HIT.
-
-``mturk_qualification_requirements`` *unicode - JSON formatted*
-    A JSON list of qualification documents to pass to Amazon Mechanical Turk.
+    Assign a named qualification to workers who complete a study (if supported
+    by the recruiter).
 
 ``title`` *unicode*
-    The title of the HIT on Amazon Mechanical Turk.
+    The title of the study.
 
 ``description`` *unicode*
-    The description of the HIT on Amazon Mechanical Turk.
+    The description of the study.
 
 ``keywords`` *unicode*
-    A comma-separated list of keywords to use on Amazon Mechanical Turk.
+    A comma-separated list of keywords for the study.
 
 ``lifetime`` *integer*
-    How long in hours that your HIT remains visible to workers.
+    How long in hours that a study remains visible to workers (if supported by
+    the recruiter).
 
 ``duration`` *float*
-    How long in hours participants have until the HIT will time out.
+    How long in hours participants have until their session times out.
 
 ``disable_when_duration_exceeded`` *boolean*
-    Whether to disable recruiting and expire the HIT when the duration has been
-    exceeded. This only has an effect when ``clock_on`` is enabled.
+    Whether to disable recruiting when the duration has been exceeded.
+    This only has an effect when ``clock_on`` is enabled.
 
 ``us_only`` *boolean*
-    Controls whether this HIT is available only to MTurk workers in the U.S.
+    Legacy parameter; ignored by current built-in recruiters.
 
 ``base_payment`` *float*
-    Base payment in U.S. dollars. All workers who accept the HIT are guaranteed
-    this much compensation.
+    Base payment in the recruiter's currency. All workers who complete the
+    study are guaranteed this much compensation.
 
 ``approve_requirement`` *integer*
-    The percentage of past MTurk HITs that must have been approved for a worker
-    to qualify to participate in your experiment. 1-100.
+    Legacy parameter; ignored by current built-in recruiters.
 
 ``organization_name`` *unicode*
     Obsolete.
-
-Preventing Repeat Participants on MTurk
-"""""""""""""""""""""""""""""""""""""""
-
-If you set a ``group_name`` and ``assign_qualifications`` is also set to
-``true``, workers who complete your HIT will be given an MTurk qualification for
-your ``group_name``. In the future, you can prevent these workers from
-participating in a HIT with the same ``group_name`` by including that name in
-the ``qualification_blacklist`` configuration. These four configuration keys
-work together to create a system to prevent recuiting workers who have already
-completed a prior run of the same experiment.
 
 
 .. _prolific-recruitment:
@@ -702,10 +682,9 @@ very large difference to how the application behaves.
     are useful.
 
 ``duration``
-    The duration parameter determines the number of hours that an MTurk worker has to complete
-    the experiment. Choosing numbers that are too short can cause people to refuse to work on
-    a HIT. A deadline that is too long may give people pause for thought as it may make
-    the task seem underpaid. Set this to be significantly above the total time from start
+    The duration parameter determines the number of hours that a participant has to complete
+    the experiment. Choosing numbers that are too short can cause people to time out.
+    Set this to be significantly above the total time from start
     to finish that you'd expect a user to take in the worst case.
 
 ``base_payment``

@@ -3,7 +3,7 @@ mode = sandbox
 auto_recruit = true
 quorum = 2
 
-[MTurk]
+[Recruiter]
 title = Partner echo
 description = Send a message to your partner.
 keywords = Chat

@@ -12,7 +12,7 @@ generation_size = 2
 generations = 3
 bonus_payment = 1.0
 
-[MTurk]
+[Recruiter]
 title = Judge the dots
 description = Look at some dots and determine if there are more blue or yellow ones
 keywords = Psychology, vision, dots

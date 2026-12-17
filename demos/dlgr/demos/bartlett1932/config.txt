@@ -3,7 +3,7 @@ mode = sandbox
 webdriver_type = chrome_headless
 num_participants = 3
 
-[MTurk]
+[Recruiter]
 title = War of the Ghosts
 description = Read a brief story and answer some questions about it.
 keywords = Psychology, reading, text

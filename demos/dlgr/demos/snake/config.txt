@@ -3,7 +3,7 @@ mode = sandbox
 auto_recruit = true
 n = 1
 
-[MTurk]
+[Recruiter]
 title = Snake game
 description = Play a round of the snake game.
 keywords = game, videogame, play

@@ -53,87 +53,24 @@ parameterized space of games for the study of human social behavior::
     approve_requirement = 95
     group_name = Griduniverse,Survival
 
-The ``title`` and ``description`` (and in the case of the MTurk recruiter, ``keywords``)
-are important, because these are what a potential participant will see when deciding
-whether to participate in an experiment or not.
+The ``title`` and ``description`` are important, because these are what a
+potential participant will see when deciding whether to participate in an
+experiment or not.
 
-Other values control compensation (``base_payment``), how long to display the HIT in
-worker feeds (``lifetime``), filters on which workers will see the HIT in their feed
-(``us_only``, ``approval_requirement``), and so on.
+Other values control compensation (``base_payment``), timeouts (``duration``),
+and recruiter-specific eligibility filters.
 
 Some of these values will be common across recruiters, but many will be specific to the
 recruiter you choose.
 
 
-Amazon Mechanical Turk ("MTurk") Recruiting
--------------------------------------------
-
-Configuration Parameters
-^^^^^^^^^^^^^^^^^^^^^^^^
-
-``base_payment`` is how much a participant will be paid for their
-participation. This depends more on the experimenter's organization and
-policies than on the experiment itself, although an exceptionally hard to
-complete experiment might benefit from a higher payment figure.
-
-``lifetime`` is how many hours to keep the experiment "open" for MTurk users.
-An experiment with many participants that are recruited sequentially or
-are not required to interact with each other, might benefit from a larger
-window.
-
-Once a participant is looking at your experiment sign on page, the
-``duration`` parameter controls how long (in hours) it will wait for participation
-confirmation before timing out. This prevents undecided or forgetful users
-from causing recruitment problems.
-
-Dallinger is being developed in the US, and for the time being most users
-are located there. Many experiments can be run without taking into account
-the participant's nationality, but in some cases, experimenters may need to
-restrict participation to US-only participants, The ``us_only`` parameter
-allows this.
-
-A remote experiment obviously would benefit from having very trustworthy
-participants, so that experimenters can be reasonably sure that the
-experiment will be completed and the instructions are followed to the best
-of the participant's ability. MTurk keeps track of how many experiments a
-participant has been in, and what percentage of those are approved by the
-experimenter. The ``approve_requirement`` parameter takes a number from 1 to
-100, representing the percentage of approved experiments that a participant
-must have to be able to participate in the experiment.
-
-The ``group_name`` parameter is used to assign named qualifications to
-participants that complete an experiment. You can use this later to find out
-if a possible participant has already completed the experiment under the same
-group name. This can be a single value, or a comma-separated list of values
-can be provided, and a qualification will be assigned for each. Note that it's
-not enough to set this parameter to have the qualification saved. It's
-necessary to also set the ``assign_qualifications`` parameter to ``true`` as
-well. As an alternative to (or in combination with) using these configuration
-values, you can also override properties in your experiment class. See
-especially the ``group_qualifications`` property, which is responsible for
-providing name->value qualification definitions in the form of a python
-dictionary.
-
-Finally, the ``qualification_blacklist`` parameter can be used to filter out
-potential participants and prevent them from even viewing the experiment
-sign-on page. It takes a comma-separated list of qualification names to
-avoid. In order to prevent participant from repeating an experiment or group,
-you can set this parameter to an experiment ID or group name, and set
-``assign_qualifications`` to ``true``.
-
-
 Prolific Recruitment
 --------------------
 
-In many respects, recruiting with Prolific is very similar to recruiting with
-MTurk, however, there are some differences.
+Eligibility and Allow Lists
+^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-
-Feature Differences
-^^^^^^^^^^^^^^^^^^^
-
-Unlike MTurk, Prolific does not provide a system for assigning custom
-qualifications to workers. When testing, it is possible to explicitly reveal
+When testing, it is possible to explicitly reveal
 your experiment to only a select group of workers by providing an "allow
 list" in your experiment configuration. This is most easily done by including
 a separate file in JSON format, to be read in as part of your config.txt by
@@ -164,12 +101,10 @@ Inclusion in config.txt::
     prolific_recruitment_config = file:prolific.json
 
 
-Configuration Differences
-^^^^^^^^^^^^^^^^^^^^^^^^^
+Configuration
+^^^^^^^^^^^^^
 
-Because some of the configuration options for Prolific do not perfectly match
-the options of MTurk, different configuration keys are used to avoid ambiguous
-meaning. Details of the keys used for Prolific recruitment are described in
+Details of the keys used for Prolific recruitment are described in
 detail in the :ref:`prolific-recruitment` section of the
 :doc:`Configuration <configuration>` documentation.
 

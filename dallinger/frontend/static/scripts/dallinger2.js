@@ -77,13 +77,13 @@ var dallinger = (function () {
    *
    * ``recruiter``     - Type of recruiter
    *
-   * ``hitId``         - MTurk HIT Id
+   * ``hitId``         - Recruiter study/HIT Id
    *
-   * ``workerId``      - MTurk Worker Id
+   * ``workerId``      - Recruiter Worker Id
    *
-   * ``assignmentId``  - MTurk Assignment Id
+   * ``assignmentId``  - Recruiter Assignment Id
    *
-   * ``uniqueId``      - MTurk Worker Id and Assignment Id
+   * ``uniqueId``      - Recruiter Worker Id and Assignment Id
    *
    * ``mode``          - Dallinger experiment mode
    *
@@ -565,7 +565,7 @@ var dallinger = (function () {
    *
    * ``dallinger.identity.uniqueId`` is set only when ``assignment_info`` is an
    * object holding the participant's worker id under the recruiter's parameter
-   * name, such as ``workerId`` for MTurk or ``PROLIFIC_PID`` for Prolific.
+   * name, such as ``workerId`` or ``PROLIFIC_PID`` for Prolific.
    * Otherwise a stored ``uniqueId`` is kept if it ends with the loaded
    * ``assignment_id``, and cleared if it doesn't.
    *

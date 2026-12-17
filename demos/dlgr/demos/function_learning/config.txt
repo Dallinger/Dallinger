@@ -2,7 +2,7 @@
 auto_recruit = true
 mode = sandbox
 
-[MTurk]
+[Recruiter]
 title = Function learning
 description = Learn the relationship between the sizes of two objects.
 keywords = Psychology, game, learning

@@ -2,7 +2,7 @@
 mode = sandbox
 auto_recruit = true
 
-[MTurk]
+[Recruiter]
 title = The Sheep Market
 description = Draw an image of a sheep
 keywords = Psychology, drawing, images

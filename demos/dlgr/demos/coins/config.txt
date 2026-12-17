@@ -9,7 +9,7 @@ bounce_distance = 1.0
 bot_speed = 0.8
 bonus_per_coin = 0.02
 
-[MTurk]
+[Recruiter]
 title = Coins
 description = Move around an arena with other players, collecting coins.
 keywords = Coins, Game

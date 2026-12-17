@@ -2,7 +2,7 @@
 mode = sandbox
 auto_recruit = true
 
-[MTurk]
+[Recruiter]
 title = Select the image
 description = Decide which image is a better match to a given category.
 keywords = vision, categorization, images

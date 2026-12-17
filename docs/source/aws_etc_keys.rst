@@ -1,10 +1,9 @@
-Setting Up AWS, Mechanical Turk, and Heroku
-===========================================
+Setting Up AWS and Heroku
+=========================
 
-Before you can use Dallinger, you will need accounts with Amazon Web
-Services, Amazon Mechanical Turk, and Heroku. You will then need to
-create a configuration file and set up your environment so that
-Dallinger can access your accounts.
+Before you can use Dallinger with AWS and Heroku, you will need accounts with
+Amazon Web Services and Heroku. You will then need to create a configuration
+file and set up your environment so that Dallinger can access your accounts.
 
 Create the configuration file
 -----------------------------
@@ -67,7 +66,6 @@ If you are using an IAM user instead of an AWS root account, then you will
 need to ensure the IAM user is granted the following permissions::
 
     AmazonS3FullAccess
-    AmazonMechanicalTurkFullAccess
     AmazonSNSFullAccess
 
 If you would also like to use the ``dallinger ec2`` command, you will need
@@ -105,19 +103,6 @@ lines of ``.dallingerconfig``, replacing ``???`` with your keys:
     [AWS Access]
     aws_access_key_id = ???
     aws_secret_access_key = ???
-
-Amazon Mechanical Turk
-----------------------
-
-It's worth signing up for Amazon Mechanical Turk (perhaps using your AWS
-account from above), both as a
-`requester <https://requester.mturk.com/mturk/beginsignin>`__ and as a
-`worker <https://www.mturk.com/mturk/beginsignin>`__. You'll use this to
-test and monitor experiments. You should also sign in to each sandbox,
-`requester <https://requester.mturk.com/begin_signin>`__ and
-`worker <https://workersandbox.mturk.com/mturk/welcome>`__ using the
-same account. Store this account and password somewhere, but you don't
-need to tell it to Dallinger.
 
 Heroku
 ------

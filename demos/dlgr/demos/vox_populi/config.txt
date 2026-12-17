@@ -2,7 +2,7 @@
 mode = sandbox
 auto_recruit = true
 
-[MTurk]
+[Recruiter]
 title = Estimate these almanac facts
 description = Estimate a few values
 keywords = Psychology, drawing, images

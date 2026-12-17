@@ -134,7 +134,7 @@ Deploying an experiment on Heroku
 *********************************
 
 Given a docker image from a public repository Dallinger can deploy the same code in a repeatable fashion.
-To deploy the image generated in the previous step using MTurk in sandbox mode run:
+To deploy the image generated in the previous step in sandbox mode run:
 
 .. code-block:: shell
 
@@ -146,7 +146,7 @@ To deploy the image generated in the previous step using MTurk in sandbox mode r
 
     When using ``dallinger docker deploy-image`` an experiment directory is not necessary; only an image name.
 
-To deploy with MTurk in live mode run
+To deploy in live mode run
 
 .. code-block:: shell
 
@@ -158,7 +158,7 @@ To override experiment parameters you can use the ``-c`` option:
 
     dallinger docker deploy-image --image ghcr.io/dallinger/dallinger/bartlett1932@sha256:eaf27845dde7dc74e361dde1a9e90f61e82fa78de57228927672058244a534a3 -c recruiter hotair
 
-The above will use the ``hotair`` recruiter instead of the MTurk one.
+The above will use the ``hotair`` recruiter.
 
 
 Deploying an experiment on a server
@@ -843,7 +843,7 @@ Dallinger uses the free service [nip.io](https://nip.io/) to provide a URL for t
 A deploy without ``--app`` is served at the server's own host, here its IP address followed by ``.nip.io``.
 In this case the id of the deployed experiment is ``dlgr-d5543ddd``; with ``--app experiment1`` the experiment URL would be ``https://experiment1.0.0.0.0.nip.io``.
 
-If you need to run an experiment on Amazon Mechanical Turk in sandbox mode you can set the mode to ``sandbox`` using the `-c` option like this:
+If you need to run an experiment in sandbox mode you can set the mode to ``sandbox`` using the `-c` option like this:
 
 .. code-block:: shell
 

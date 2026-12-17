@@ -3,7 +3,7 @@ mode = sandbox
 auto_recruit = true
 n = 2
 
-[MTurk]
+[Recruiter]
 title = 2048
 description = Play a round of the game 2048.
 keywords = game, videogame, play

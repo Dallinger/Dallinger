@@ -157,7 +157,7 @@ class Recruiter:
 
     nickname = None
     entry_params = ("hitId", "assignmentId", "workerId")
-    external_submission_url = None  # MTurkRecruiter, for one, overides this
+    external_submission_url = None  # Subclasses such as ProlificRecruiter override this
     supports_delayed_publishing = False
     # True if recruit() logs NEW_RECRUIT_LOG_PREFIX lines, which the debug
     # deployment turns into browser windows. MultiRecruiter leaves this False;
@@ -801,9 +801,7 @@ class ProlificRecruiter(Recruiter):
     def close_recruitment(self):
         """Do nothing.
 
-        In part to be consistent with the MTurkRecruiter, which cannot expire
-        HITs for technical reasons (see that class's docstring for more details),
-        we do not automatically end a Prolific Study. This must be done by the
+        We do not automatically end a Prolific Study; this must be done by the
         researcher through the Prolific UI.
         """
         logger.info(

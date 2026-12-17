@@ -6,7 +6,7 @@ bargaining_seconds = 60
 rounds = 1
 chat = false
 
-[MTurk]
+[Recruiter]
 title = Bargaining
 description = Bargain with another player over the price of an item.
 keywords = Bargaining, Game
