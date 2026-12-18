@@ -100,14 +100,26 @@ class TestModuleFunctions:
         with pytest.raises(NotImplementedError, match="September 30, 2026"):
             mod.from_config(stub_config)
 
-    @pytest.mark.parametrize("mode", ["debug", "sandbox", "live"])
+    @pytest.mark.parametrize(
+        ("mode", "spec"),
+        [
+            ("debug", "sim: 1, mturk: 1"),
+            ("sandbox", "sim: 1, mturk : 1"),
+            ("live", "sim: 1, mturk: 1"),
+        ],
+    )
     def test_multirecruiter_rejects_later_mturk_quota_on_creation(
-        self, mod, active_config, mode
+        self, mod, active_config, mode, spec
     ):
-        active_config.extend(
-            {"mode": mode, "recruiter": "multi", "recruiters": "sim: 1, mturk: 1"}
-        )
+        active_config.extend({"mode": mode, "recruiter": "multi", "recruiters": spec})
         with pytest.raises(NotImplementedError, match="September 30, 2026"):
+            mod.from_config(active_config)
+
+    def test_multirecruiter_rejects_invalid_quota_on_creation(self, mod, active_config):
+        active_config.extend(
+            {"recruiter": "multi", "recruiters": "bots: 1, hotair: 1.5"}
+        )
+        with pytest.raises(ValueError, match="Invalid recruiter quota"):
             mod.from_config(active_config)
 
     def test_replay_setting_dictates_recruiter(self, mod, active_config):

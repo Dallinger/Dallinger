@@ -32,6 +32,14 @@
 - Fixed `dallinger hits --app` with `ProlificRecruiter` failing with a
   `TypeError` by adding `hit_filter` support to `ProlificService.get_hits`.
 - Fixed `dallinger docker deploy-image --image` option binding (`image_name`).
+- `dallinger docker deploy-image` now provisions Heroku Key-Value Store
+  instead of the discontinued RedisToGo add-on, waits with a timeout for
+  the add-ons' connection URLs, and no longer requires a local Docker
+  daemon. Blank recruiter names, retired MTurk recruiters, removed MTurk
+  qualification overrides, and overrides of Heroku-managed connection
+  URLs are rejected before contacting Heroku.
+- Invalid `MultiRecruiter` quotas are rejected instead of being silently
+  dropped or truncated, including in `docker deploy-image -c recruiters`.
 
 ### Changed
 
