@@ -113,7 +113,7 @@ faker==40.69.0
     # via dallinger
 fastjsonschema==2.22.3
     # via nbformat
-filelock==4.6.1
+filelock==4.6.2
     # via
     #   python-discovery
     #   tox
