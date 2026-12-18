@@ -134,6 +134,10 @@ Deploying an experiment on Heroku
 *********************************
 
 Given a docker image from a public repository Dallinger can deploy the same code in a repeatable fashion.
+New apps use Heroku Key-Value Store (``heroku-redis``) with the plan selected by
+``redis_size`` in your local Dallinger configuration. Heroku sets ``REDIS_URL``
+for the app.
+
 To deploy the image generated in the previous step in sandbox mode run:
 
 .. code-block:: shell
@@ -160,9 +164,11 @@ To override experiment parameters you can use the ``-c`` option:
 
 The above will use the ``hotair`` recruiter. Outside debug mode, the image's
 ``config.txt`` must configure a recruiter or you must pass one with
-``-c recruiter <name>``. Explicit ``-c recruiter`` and ``-c recruiters``
-overrides are validated locally before Heroku provisioning; recruiter settings
-embedded inside the image are validated when the container launches.
+``-c recruiter <name>``. Omit the override to use the image's recruiter settings.
+Before contacting Heroku, the command rejects blank ``-c recruiter`` and
+``-c debug_recruiter`` values, retired MTurk recruiters (including entries in
+``-c recruiters``), and removed MTurk qualification keys. Settings embedded in
+the image are validated when the container launches.
 
 
 Deploying an experiment on a server

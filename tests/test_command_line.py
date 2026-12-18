@@ -1409,57 +1409,131 @@ class TestHits:
         assert result.exit_code == 2
         assert "--hit_id" in result.output
 
-    def test_docker_deploy_image_binds_image_option(self):
-        from dallinger.command_line.docker import deploy_image
 
-        with (
-            mock.patch("dallinger.command_line.docker.get_config") as mock_get_config,
-            mock.patch(
-                "dallinger.command_line.docker.Heroku3Client",
-                side_effect=RuntimeError("stop-before-network"),
-            ),
-            mock.patch("dallinger.command_line.docker.netrc.netrc") as mock_netrc,
-        ):
-            mock_cfg = mock.MagicMock()
-            mock_cfg.get.return_value = "val"
-            mock_cfg.__getitem__.return_value = "val"
-            mock_get_config.return_value = mock_cfg
-            mock_netrc.return_value.hosts = {"api.heroku.com": ("user", None, "pass")}
-            result = CliRunner().invoke(
-                deploy_image, ["--image", "ghcr.io/example/app:latest"]
-            )
-        assert isinstance(result.exception, RuntimeError)
-        assert "stop-before-network" in str(result.exception)
+class TestDeployImage:
+    @pytest.fixture(autouse=True)
+    def config(self, active_config):
+        active_config.set("prolific_api_token", "unused-token")
+        return active_config
 
-    @pytest.mark.parametrize(
-        "extra_args",
-        [
-            ["-c", "recruiter", "mturk"],
-            ["-c", "recruiters", "mturk: 1, bots: 2"],
-        ],
-    )
-    def test_docker_deploy_image_rejects_removed_recruiter_before_provisioning(
-        self, extra_args
+    @pytest.fixture
+    def heroku_client(self):
+        with mock.patch("dallinger.command_line.docker.Heroku3Client") as client:
+            yield client
+
+    @pytest.mark.parametrize("recruiter", [None, " CustomImageRecruiter "])
+    def test_provisions_heroku_redis_and_preserves_its_url(
+        self, config, patch_netrc, heroku_client, recruiter, monkeypatch, tmp_path
     ):
         from dallinger.command_line.docker import deploy_image
 
+        monkeypatch.chdir(tmp_path)
+        config.set("redis_size", "premium-1")
+        app = heroku_client.return_value.create_app.return_value
+        app.git_url = "https://git.heroku.com/example.git"
+        app.domains.return_value = [mock.Mock(hostname="example.herokuapp.com")]
+        app.config.return_value.to_dict.side_effect = [
+            {"DATABASE_URL": "postgresql://db.example", "REDIS_URL": ""},
+            {
+                "DATABASE_URL": "postgresql://db.example",
+                "REDIS_URL": "rediss://redis.example:6380",
+            },
+        ]
+        args = [
+            "--image",
+            "ghcr.io/example/app:latest",
+            "-c",
+            "REDIS_URL",
+            "redis://not-managed-by-heroku.example",
+        ]
+        if recruiter is not None:
+            args.extend(["-c", "recruiter", recruiter])
+
+        def push_image(**kwargs):
+            assert app.update_config.called
+            assert Path("Dockerfile").read_text().strip() == f"FROM {args[1]}"
+
         with (
-            mock.patch("dallinger.command_line.docker.get_config") as mock_get_config,
-            mock.patch("dallinger.command_line.docker.Heroku3Client") as mock_heroku,
-            mock.patch("dallinger.command_line.docker.netrc.netrc") as mock_netrc,
+            mock.patch("dallinger.command_line.docker.GitClient") as git,
+            mock.patch("dallinger.command_line.docker.time.sleep") as wait,
+            mock.patch("dallinger.command_line.docker.handle_launch_data") as launch,
         ):
-            mock_cfg = mock.MagicMock()
-            mock_cfg.get.return_value = "val"
-            mock_cfg.__getitem__.return_value = "val"
-            mock_get_config.return_value = mock_cfg
-            mock_netrc.return_value.hosts = {"api.heroku.com": ("user", None, "pass")}
-            result = CliRunner().invoke(
-                deploy_image,
-                ["--image", "ghcr.io/example/app:latest", *extra_args],
-            )
-        assert isinstance(result.exception, NotImplementedError)
-        assert "September 30, 2026" in str(result.exception)
-        mock_heroku.assert_not_called()
+            git.return_value.push.side_effect = push_image
+            result = CliRunner().invoke(deploy_image, args)
+        assert result.exit_code == 0, (result.output, result.exception)
+        assert app.install_addon.call_args_list == [
+            mock.call("heroku-postgresql:standard-0"),
+            mock.call("heroku-redis:premium-1"),
+            mock.call("papertrail"),
+        ]
+        wait.assert_called_once()
+        git.return_value.push.assert_called_once_with(
+            remote=app.git_url, branch="HEAD:master"
+        )
+        remote_config = app.update_config.call_args.args[0]
+        assert "REDIS_URL" not in remote_config
+        if recruiter is None:
+            assert "recruiter" not in remote_config
+        else:
+            assert remote_config["recruiter"] == "CustomImageRecruiter"
+        app.run_command.assert_called_once_with("dallinger-housekeeper initdb")
+        assert launch.call_args.args[0] == "https://example.herokuapp.com/launch"
+        assert Path.cwd() == tmp_path
+
+    @pytest.mark.parametrize(
+        ("key", "value", "message"),
+        [
+            ("recruiter", "", "cannot be blank"),
+            ("recruiter", " \t ", "cannot be blank"),
+            ("recruiter", " mturk ", "September 30, 2026"),
+            ("debug_recruiter", " ", "cannot be blank"),
+            ("debug_recruiter", " MTurkLargeRecruiter ", "September 30, 2026"),
+            ("recruiters", "bots: 2, mturk: 1", "September 30, 2026"),
+            ("mturk_qualification_blocklist", "", "September 30, 2026"),
+            ("qualification_blacklist", "retired", "September 30, 2026"),
+            ("mturk_qualification_requirements", "[]", "September 30, 2026"),
+        ],
+    )
+    def test_rejects_invalid_overrides_before_provisioning(
+        self, patch_netrc, heroku_client, key, value, message
+    ):
+        from dallinger.command_line.docker import deploy_image
+
+        heroku_client.side_effect = AssertionError("Should not contact Heroku")
+        result = CliRunner().invoke(
+            deploy_image,
+            ["--image", "ghcr.io/example/app:latest", "-c", key, value],
+        )
+        assert result.exit_code == 2, (result.output, result.exception)
+        assert f"-c {key}" in result.output
+        assert message in result.output
+        patch_netrc.assert_not_called()
+        heroku_client.assert_not_called()
+
+    def test_reports_missing_redis_url_without_pushing_or_launching(
+        self, patch_netrc, heroku_client, monkeypatch, tmp_path
+    ):
+        from dallinger.command_line.docker import deploy_image
+
+        monkeypatch.chdir(tmp_path)
+        app = heroku_client.return_value.create_app.return_value
+        app.name = "dlgr-demo"
+        app.domains.return_value = [mock.Mock(hostname="example.herokuapp.com")]
+        app.config.return_value.to_dict.side_effect = [
+            {"DATABASE_URL": "postgresql://db.example"},
+        ]
+        with (
+            mock.patch("dallinger.command_line.docker.HEROKU_IMAGE_ADDON_TIMEOUT", 0),
+            mock.patch("dallinger.command_line.docker.GitClient") as git,
+            mock.patch("dallinger.command_line.docker.time.sleep"),
+            mock.patch("dallinger.command_line.docker.handle_launch_data") as launch,
+        ):
+            result = CliRunner().invoke(deploy_image, ["--image", "example/app"])
+        assert result.exit_code == 1
+        assert "dlgr-demo is still missing REDIS_URL" in result.output
+        git.assert_not_called()
+        app.update_config.assert_not_called()
+        launch.assert_not_called()
 
 
 @pytest.mark.usefixtures("patch_netrc")
