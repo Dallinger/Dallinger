@@ -601,7 +601,7 @@ truststore==0.10.5
     # via
     #   httpcore2
     #   httpx2
-turbohtml==1.17.3
+turbohtml==1.17.4
     # via nbconvert
 typing-extensions==4.16.0
     # via
