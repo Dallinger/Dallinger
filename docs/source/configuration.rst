@@ -217,6 +217,9 @@ Recruitment (General)
 
     ``recruiters = cli: 5, bots: 5``
 
+    Each entry must have a recruiter name and a nonnegative integer quota.
+    Dallinger rejects malformed entries before starting recruitment.
+
 
 AWS and Recruiter Parameters
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~

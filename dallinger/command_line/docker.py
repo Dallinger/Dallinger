@@ -16,6 +16,7 @@ import requests
 import tenacity
 import urllib3.exceptions
 from heroku3.core import Heroku as Heroku3Client
+from urllib3.util import Timeout
 
 from dallinger import heroku, registration
 from dallinger.command_line.utils import (
@@ -47,11 +48,17 @@ DOCKER_PUSH_TIMEOUT = 180
 DOCKER_PUSH_MAX_ATTEMPTS = 2
 
 HEROKU_IMAGE_ADDON_TIMEOUT = 600
+_HEROKU_IMAGE_ADDON_URLS = ("DATABASE_URL", "REDIS_URL")
 
 
 @click.group()
-def docker():
+@click.pass_context
+def docker(ctx):
     """Use docker for local debug and deployment."""
+    if ctx.invoked_subcommand == "deploy-image":
+        # Heroku builds from the public image; nothing uses the local daemon.
+        return
+
     import docker
 
     try:
@@ -287,27 +294,59 @@ REGISTRY_UNAUTHORIZED_HELP_TEXT = [
 ]
 
 
-def _validate_deploy_image_recruiter_options(overrides):
-    """Validate and trim explicit recruiter overrides without loading the image."""
+def _validate_deploy_image_overrides(overrides):
+    """Validate explicit overrides without loading the image or contacting Heroku."""
     from dallinger.recruiters import MultiRecruiter, _check_removed_recruiter
 
     for key, value in overrides.items():
         try:
+            if key in _HEROKU_IMAGE_ADDON_URLS:
+                raise ValueError(f"{key} is set by Heroku and cannot be overridden.")
             if key in _REMOVED_MTURK_KEYS:
                 raise_invalid_key_error(key)
             if key in ("recruiter", "debug_recruiter"):
                 name = value.strip()
                 if not name:
-                    raise click.BadParameter(
-                        "Recruiter name cannot be blank. Specify a name or omit the override.",
-                        param_hint=f"-c {key}",
+                    raise ValueError(
+                        "Recruiter name cannot be blank. Specify a name or omit the override."
                     )
                 _check_removed_recruiter(name)
                 overrides[key] = name
             elif key == "recruiters":
-                MultiRecruiter._parse_spec(value)
-        except (KeyError, NotImplementedError) as exc:
+                quotas = MultiRecruiter._parse_spec(value)
+                overrides[key] = ", ".join(f"{name}: {count}" for name, count in quotas)
+        except (KeyError, NotImplementedError, ValueError) as exc:
             raise click.BadParameter(exc.args[0], param_hint=f"-c {key}") from exc
+
+
+def _wait_for_image_addons(session, app_name):
+    """Poll for the managed config vars, bounding requests by the remaining wait."""
+    # heroku3's app.config() doesn't expose a timeout. Reuse its session for auth
+    # and API version headers.
+    config_url = f"https://api.heroku.com/apps/{app_name}/config-vars"
+    deadline = time.monotonic() + HEROKU_IMAGE_ADDON_TIMEOUT
+    missing = _HEROKU_IMAGE_ADDON_URLS
+    while (remaining := deadline - time.monotonic()) > 0:
+        try:
+            response = session.get(config_url, timeout=Timeout(total=remaining))
+            response.raise_for_status()
+            app_config = response.json()
+        except requests.exceptions.Timeout as exc:
+            raise click.ClickException(
+                f"Timed out checking add-ons for Heroku app {app_name}."
+            ) from exc
+        except requests.RequestException as exc:
+            raise click.ClickException(
+                f"Could not check add-ons for Heroku app {app_name}: {exc}"
+            ) from exc
+        missing = [key for key in _HEROKU_IMAGE_ADDON_URLS if not app_config.get(key)]
+        if not missing:
+            return
+        time.sleep(max(0, min(2, deadline - time.monotonic())))
+    raise click.ClickException(
+        f"Heroku app {app_name} is still missing {', '.join(missing)} after "
+        f"{HEROKU_IMAGE_ADDON_TIMEOUT} seconds. Check add-on provisioning."
+    )
 
 
 @docker.command()
@@ -329,8 +368,7 @@ def _validate_deploy_image_recruiter_options(overrides):
 def deploy_image(image_name, mode, config_options):
     """Deploy Heroku app using a docker image."""
     overrides = dict(config_options)
-    _validate_deploy_image_recruiter_options(overrides)
-    overrides.pop("REDIS_URL", None)  # Managed by the Heroku Redis add-on.
+    _validate_deploy_image_overrides(overrides)
 
     config = get_config(load=True)
     dallinger_uid = str(uuid.uuid4())
@@ -353,34 +391,24 @@ def deploy_image(image_name, mode, config_options):
     fill_dashboard_login(config_dict)
     dashboard_user = config_dict["dashboard_user"]
     dashboard_password = config_dict["dashboard_password"]
-    heroku_conn = Heroku3Client(session=requests.session())
+    session = requests.session()
+    heroku_conn = Heroku3Client(session=session)
     print(f"Creating Heroku app in {mode} mode")
     app_name = "dlgr-" + dallinger_uid.split("-")[0]
     app = heroku_conn.create_app(stack_id_or_name="container", name=app_name)
+    print(
+        f"Heroku app {app.name} created: https://dashboard.heroku.com/apps/{app.name}"
+    )
+
     app_hostname = app.domains()[0].hostname
     config_dict["HOST"] = app_hostname
-
-    print(f"Heroku app {app.name} created. Installing add-ons")
-
+    print("Installing add-ons")
     app.install_addon(f"heroku-postgresql:{config.get('database_size', 'standard-0')}")
     app.install_addon(f"heroku-redis:{config.get('redis_size')}")
     app.install_addon("papertrail")
 
     print("Waiting for Postgres and Redis to be ready...")
-    deadline = time.monotonic() + HEROKU_IMAGE_ADDON_TIMEOUT
-    while True:
-        app_config = app.config().to_dict()
-        missing = [
-            key for key in ("DATABASE_URL", "REDIS_URL") if not app_config.get(key)
-        ]
-        if not missing:
-            break
-        if time.monotonic() >= deadline:
-            raise click.ClickException(
-                f"Heroku app {app.name} is still missing {', '.join(missing)} after "
-                f"{HEROKU_IMAGE_ADDON_TIMEOUT} seconds. Check add-on provisioning."
-            )
-        time.sleep(2)
+    _wait_for_image_addons(session, app.name)
 
     # Set experiment config before the first release can start a web dyno.
     app.update_config(
