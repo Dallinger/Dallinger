@@ -11,18 +11,10 @@
 <h1>Experiment Lifecycle</h1>
 
     <h2>Shut down experiment</h2>
-    <pre id="destroy-command">dallinger destroy{{ sandbox_option }}--app {{ heroku_app_id }}</pre>
+    <pre id="destroy-command">dallinger destroy --app {{ heroku_app_id }}</pre>
     <button class="copy-button btn btn-primary"
             data-clipboard-target="#destroy-command"
             data-bs-toggle="popover">Copy</button>
-
-    {% if expire_command %}
-    <h2>Expire MTurk HIT</h2>
-    <pre id="expire-command">{{ expire_command }}</pre>
-    <button class="copy-button btn btn-primary"
-            data-clipboard-target="#expire-command"
-            data-bs-toggle="popover">Copy</button>
-    {% endif %}
 
     <h2>Export data</h2>
     <h3 class="fw-lighter">Scrub personally identifyable information</h3>

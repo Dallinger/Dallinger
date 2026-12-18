@@ -26,37 +26,8 @@ jobs:
           fi
           echo "✓ CHANGELOG.md entry found"
 
-  check_mturk_changes:
-    runs-on: ubuntu-latest
-    outputs:
-      needs_mturk_tests: ${{ steps.check_files.outputs.mturk_changed }}
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v5
-        with:
-          fetch-depth: 2
-
-      - name: check for mturk changes
-        id: check_files
-        run: |
-          echo "========== check paths of modified files =========="
-          git diff --name-only HEAD^ HEAD > files.txt
-          while IFS= read -r file
-          do
-            echo $file
-            if [[ $file == *mturk.py ]]; then
-              echo "This modified file is MTurk related."
-              echo "mturk_changed=true" >> $GITHUB_OUTPUT
-              break
-            else
-              echo "This modified file is not MTurk related."
-              echo "mturk_changed=false" >> $GITHUB_OUTPUT
-            fi
-          done < files.txt
-
   build:
     runs-on: ubuntu-latest
-    needs: check_mturk_changes
     strategy:
       matrix:
         python-version: ["3.11", "3.12", "3.13", "3.14"]
@@ -123,12 +94,11 @@ jobs:
           PORT: 5000
           base_port: 5000
           threads: 1
-          mturk_worker_id: ${{ secrets.MTURK_WORKER_ID }}
           AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           PROLIFIC_RESEARCHER_API_TOKEN: ${{ secrets.PROLIFIC_RESEARCHER_API_TOKEN }}
         run: |
-          tox ${{ needs.check_mturk_changes.outputs.needs_mturk_tests == 'true' && '-- --mturkfull' || ''}}
+          tox
           npm test
         # We want to run Full Tox tests for the two latest Python versions in order to cover possible
         # issues with code changes that had to be made in order to support a new Python version

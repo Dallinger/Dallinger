@@ -734,8 +734,8 @@ def prepare_advertisement():
 def advertisement():
     """
     This is the url we give for the ad for our 'external question'.  The ad has
-    to display two different things: This page will be called from within
-    mechanical turk, with url arguments hitId, assignmentId, and workerId.
+    to display two different things: This page will be called from a recruiter
+    with url arguments such as hitId, assignmentId, and workerId.
     If the worker has not yet accepted the hit:
         These arguments will have null values, we should just show an ad for
         the experiment.
@@ -1999,7 +1999,7 @@ def _worker_complete(participant_id, exp=None):
     # Immediately notify experiment that participant has been marked complete.
     # This is done first so that the experiment can request qualification
     # assignment before the worker submits their task on asynchronous
-    # recruitment platforms like MTurk. This prevents them from possibly being
+    # recruitment platforms. This prevents them from possibly being
     # offered another task which they may no longer be qualified for.
     exp.participant_task_completed(participant)
 

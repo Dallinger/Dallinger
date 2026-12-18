@@ -165,7 +165,7 @@ def remove_services_data():
 @click.option("--app", default=None, help="Experiment id")
 @require_exp_directory
 def sandbox(**kwargs):
-    """Deploy app using Heroku to the MTurk Sandbox."""
+    """Deploy app using Heroku in sandbox mode."""
     return _deploy_in_mode(mode="sandbox", **kwargs)
 
 
@@ -174,7 +174,7 @@ def sandbox(**kwargs):
 @click.option("--app", default=None, help="Experiment id")
 @require_exp_directory
 def deploy(**kwargs):
-    """Deploy app using Heroku to MTurk."""
+    """Deploy app using Heroku in live mode."""
     return _deploy_in_mode(mode="live", **kwargs)
 
 
@@ -284,19 +284,35 @@ REGISTRY_UNAUTHORIZED_HELP_TEXT = [
 ]
 
 
+def _validate_deploy_image_recruiter_options(config_dict):
+    """Reject explicitly configured removed MTurk recruiters before provisioning."""
+    from dallinger.recruiters import MultiRecruiter, _check_removed_recruiter
+
+    for key in ("recruiter", "debug_recruiter"):
+        _check_removed_recruiter(config_dict.get(key))
+    recruiters_spec = config_dict.get("recruiters")
+    if isinstance(recruiters_spec, str) and recruiters_spec.strip():
+        MultiRecruiter._parse_spec(recruiters_spec)
+
+
 @docker.command()
 @click.option(
     "--sandbox",
     "mode",
     flag_value="sandbox",
-    help="Deploy to MTurk sandbox",
+    help="Deploy in sandbox mode",
     default=True,
 )
-@click.option("--live", "mode", flag_value="live", help="Deploy to the real MTurk")
-@click.option("--image", required=True, help="Name of the docker image to deploy")
+@click.option("--live", "mode", flag_value="live", help="Deploy in live mode")
+@click.option(
+    "--image",
+    "image_name",
+    required=True,
+    help="Name of the docker image to deploy",
+)
 @click.option("--config", "-c", "config_options", nargs=2, multiple=True)
 def deploy_image(image_name, mode, config_options):
-    """Deploy Heroku app using a docker image and MTurk."""
+    """Deploy Heroku app using a docker image."""
     config = get_config(load=True)
     dallinger_uid = str(uuid.uuid4())
     config_dict = {
@@ -307,7 +323,6 @@ def deploy_image(image_name, mode, config_options):
         "auto_recruit": config.get("auto_recruit"),
         "smtp_username": config.get("smtp_username"),
         "smtp_password": config.get("smtp_password"),
-        "whimsical": config.get("whimsical"),
         "FLASK_SECRET_KEY": secrets.token_urlsafe(16),
         "dashboard_user": config.get("dashboard_user", None),
         "dashboard_password": config.get("dashboard_password", None),
@@ -316,6 +331,7 @@ def deploy_image(image_name, mode, config_options):
         "DALLINGER_UID": dallinger_uid,
     }
     config_dict.update(config_options)
+    _validate_deploy_image_recruiter_options(config_dict)
     fill_dashboard_login(config_dict)
     dashboard_user = config_dict["dashboard_user"]
     dashboard_password = config_dict["dashboard_password"]
@@ -439,6 +455,7 @@ def deploy_heroku_docker(log, verbose=True, app=None, exp_config=None):
         local_checks=False,
         experiment_files=get_experiment_files(),
     )
+    run_pre_launch_checks(config=config)
     # Register the experiment using all configured registration services.
     if config.get("mode") == "live":
         log("Registering the experiment on configured services...")
@@ -506,7 +523,6 @@ def deploy_heroku_docker(log, verbose=True, app=None, exp_config=None):
         "auto_recruit": config["auto_recruit"],
         "smtp_username": config["smtp_username"],
         "smtp_password": config["smtp_password"],
-        "whimsical": config["whimsical"],
         "dashboard_user": config["dashboard_user"],
         "dashboard_password": config["dashboard_password"],
         "FLASK_SECRET_KEY": codecs.encode(os.urandom(16), "hex").decode("ascii"),

@@ -456,7 +456,7 @@ class Experiment:
         """All the qualifications we want to assign to a worker.
 
         This default implementation produces qualifications compatible with
-        Dallinger's standard recruiters, and the MTurkRecruiter in particular.
+        Dallinger's standard recruiters.
 
         Workers will always be assigned one qualification specific to the
         experiment run. If a "group_name" config value is set, this will be

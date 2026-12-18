@@ -247,7 +247,7 @@ class Participant(Base, SharedMixin):
     #:    - ``did_not_attend`` - the participant finished, but failed the
     #:      attention check
     #:    - ``missing_notification`` - this indicates that Dallinger has
-    #:      inferred that a Mechanical Turk notification corresponding to this
+    #:      inferred that a recruiter notification corresponding to this
     #:      participant failed to arrive. This is an uncommon, but potentially
     #:      serious issue.
     #:    - ``overrecruited`` - number of recruited participants exceed number required for the experiment, so this participant will not be used

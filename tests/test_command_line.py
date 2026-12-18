@@ -182,15 +182,6 @@ def data():
         yield mock_data
 
 
-@pytest.fixture
-def mturk(fake_parsed_hit):
-    with mock.patch("dallinger.command_line.MTurkService") as mock_mturk:
-        mock_instance = mock.Mock()
-        mock_instance.get_hits.return_value = [fake_parsed_hit]
-        mock_mturk.return_value = mock_instance
-        yield mock_mturk
-
-
 @pytest.mark.slow
 @pytest.mark.usefixtures("bartlett_dir", "reset_sys_modules")
 class TestVerify:
@@ -958,7 +949,8 @@ class TestSandboxAndDeploy:
         return deploy
 
     @pytest.fixture
-    def dsss(self):
+    def dsss(self, active_config):
+        active_config.set("recruiter", "hotair")
         with mock.patch(
             "dallinger.command_line.deploy_sandbox_shared_setup"
         ) as mock_dsss:
@@ -1140,144 +1132,6 @@ class TestBot:
         assert mock_bot.run_experiment.called
 
 
-class TestQualify:
-    @pytest.fixture
-    def qualify(self):
-        from dallinger.command_line import qualify
-
-        return qualify
-
-    @pytest.fixture
-    def mturk(self):
-        with mock.patch("dallinger.command_line.MTurkService") as mock_mturk:
-            mock_results = [{"id": "some qid", "score": 1}]
-            mock_instance = mock.Mock()
-            mock_instance.get_workers_with_qualification.return_value = mock_results
-            mock_mturk.return_value = mock_instance
-
-            yield mock_instance
-
-    def test_qualify_single_worker(self, qualify, mturk):
-        qual_value = 1
-        result = CliRunner().invoke(
-            qualify,
-            [
-                "--qualification",
-                "some qid",
-                "--value",
-                str(qual_value),
-                "some worker id",
-            ],
-        )
-        assert result.exit_code == 0
-        mturk.assign_qualification.assert_called_once_with(
-            "some qid", "some worker id", qual_value, notify=False
-        )
-        mturk.get_workers_with_qualification.assert_called_once_with("some qid")
-
-    def test_uses_mturk_sandbox_if_specified(self, qualify):
-        qual_value = 1
-        with mock.patch("dallinger.command_line.MTurkService") as mock_mturk:
-            mock_mturk.return_value = mock.Mock()
-            CliRunner().invoke(
-                qualify,
-                [
-                    "--sandbox",
-                    "--qualification",
-                    "some qid",
-                    "--value",
-                    str(qual_value),
-                    "some worker id",
-                ],
-            )
-            assert "sandbox=True" in str(mock_mturk.call_args_list[0])
-
-    def test_raises_with_no_worker(self, qualify, mturk):
-        qual_value = 1
-        result = CliRunner().invoke(
-            qualify,
-            ["--qualification", "some qid", "--value", str(qual_value)],
-        )
-        assert result.exit_code != 0
-        assert "at least one worker ID" in result.output
-
-    def test_can_elect_to_notify_worker(self, qualify, mturk):
-        qual_value = 1
-        result = CliRunner().invoke(
-            qualify,
-            [
-                "--qualification",
-                "some qid",
-                "--value",
-                str(qual_value),
-                "--notify",
-                "some worker id",
-            ],
-        )
-        assert result.exit_code == 0
-        mturk.assign_qualification.assert_called_once_with(
-            "some qid", "some worker id", qual_value, notify=True
-        )
-
-    def test_qualify_multiple_workers(self, qualify, mturk):
-        qual_value = 1
-        result = CliRunner().invoke(
-            qualify,
-            [
-                "--qualification",
-                "some qid",
-                "--value",
-                str(qual_value),
-                "worker1",
-                "worker2",
-            ],
-        )
-        assert result.exit_code == 0
-        mturk.assign_qualification.assert_has_calls(
-            [
-                mock.call("some qid", "worker1", 1, notify=False),
-                mock.call("some qid", "worker2", 1, notify=False),
-            ]
-        )
-
-    def test_use_qualification_name(self, qualify, mturk):
-        qual_value = 1
-        mturk.get_qualification_type_by_name.return_value = {"id": "some qid"}
-        result = CliRunner().invoke(
-            qualify,
-            [
-                "--qualification",
-                "some qual name",
-                "--value",
-                str(qual_value),
-                "--by_name",
-                "some worker id",
-            ],
-        )
-        assert result.exit_code == 0
-        mturk.assign_qualification.assert_called_once_with(
-            "some qid", "some worker id", qual_value, notify=False
-        )
-        mturk.get_workers_with_qualification.assert_called_once_with("some qid")
-
-    def test_use_qualification_name_with_bad_name(self, qualify, mturk):
-        qual_value = 1
-        mturk.get_qualification_type_by_name.return_value = None
-        result = CliRunner().invoke(
-            qualify,
-            [
-                "--qualification",
-                "some qual name",
-                "--value",
-                str(qual_value),
-                "--by_name",
-                "some worker id",
-            ],
-        )
-        assert result.exit_code == 2
-        assert 'No qualification with name "some qual name" exists.' in result.output
-
-
 class TestEmailTest:
     @pytest.fixture
     def email_test(self):
@@ -1308,322 +1162,6 @@ class TestEmailTest:
         )
         mailer.send.assert_not_called()
         assert result.exit_code == 0
-
-
-class TestCompensate:
-    DO_IT = "Y\n"
-    DO_NOT_DO_IT = "N\n"
-
-    @pytest.fixture
-    def compensate(self):
-        from dallinger.command_line import compensate
-
-        return compensate
-
-    @pytest.fixture
-    def mturkrecruiter(self):
-        from dallinger.recruiters import MTurkRecruiter
-
-        recruiter = mock.Mock(spec=MTurkRecruiter)
-        recruiter.compensate_worker.return_value = {
-            "hit": {
-                "title": "HIT Title",
-                "reward": "5.0",
-                "worker_url": "http://example.com/hit",
-            },
-            "qualification": {"qualification key 1": "qualification value 1"},
-            "email": {
-                "subject": "The Subject",
-                "sender": "from@example.com",
-                "recipients": ["w@example.com"],
-                "body": "The\nbody",
-            },
-        }
-        return recruiter
-
-    def test_compensate_with_notification(self, compensate, mturkrecruiter):
-        with mock.patch("dallinger.command_line.by_name") as by_name:
-            by_name.return_value = mturkrecruiter
-            result = CliRunner().invoke(
-                compensate,
-                [
-                    "--worker_id",
-                    "some worker ID",
-                    "--email",
-                    "worker@example.com",
-                    "--dollars",
-                    "5.00",
-                ],
-                input=self.DO_IT,
-            )
-
-        assert result.exit_code == 0
-        mturkrecruiter.compensate_worker.assert_called_once_with(
-            worker_id="some worker ID",
-            email="worker@example.com",
-            dollars=5.0,
-            notify=True,
-        )
-
-    def test_compensate_without_notification(self, compensate, mturkrecruiter):
-        with mock.patch("dallinger.command_line.by_name") as by_name:
-            by_name.return_value = mturkrecruiter
-            result = CliRunner().invoke(
-                compensate,
-                ["--worker_id", "some worker ID", "--dollars", "5.0"],
-                input=self.DO_IT,
-            )
-
-        assert result.exit_code == 0
-        mturkrecruiter.compensate_worker.assert_called_once_with(
-            worker_id="some worker ID", email=None, dollars=5.0, notify=False
-        )
-
-    def test_can_be_aborted_cleanly_after_warning(self, compensate, mturkrecruiter):
-        result = CliRunner().invoke(
-            compensate,
-            ["--worker_id", "some worker ID", "--dollars", "5.0"],
-            input=self.DO_NOT_DO_IT,
-        )
-        assert result.exit_code == 0
-        mturkrecruiter.compensate_worker.assert_not_called()
-
-    def test_traps_errors_and_forwards_message_portion(
-        self, compensate, mturkrecruiter
-    ):
-        with mock.patch("dallinger.command_line.by_name") as by_name:
-            by_name.return_value = mturkrecruiter
-            mturkrecruiter.compensate_worker.side_effect = Exception("Boom!")
-            result = CliRunner().invoke(
-                compensate,
-                ["--worker_id", "some worker ID", "--dollars", "5.0"],
-                input=self.DO_IT,
-            )
-        assert result.exit_code == 0
-
-
-class TestExtendMTurkHIT:
-    DO_IT = "Y\n"
-    DO_NOT_DO_IT = "N\n"
-
-    @pytest.fixture
-    def extend(self):
-        from dallinger.command_line import extend_mturk_hit
-
-        return extend_mturk_hit
-
-    @pytest.fixture
-    def mturk(self):
-        with mock.patch("dallinger.command_line.MTurkService") as mock_mturk:
-            mock_instance = mock.Mock()
-            mock_instance.extend_hit.return_value = {
-                "title": "HIT Title",
-                "reward": "5.0",
-                "worker_url": "http://example.com/hit",
-            }
-
-            mock_mturk.return_value = mock_instance
-
-            yield mock_instance
-
-    def test_extends_hit_by_assignments_and_duration(self, extend, mturk):
-        result = CliRunner().invoke(
-            extend,
-            [
-                "--hit_id",
-                "some HIT ID",
-                "--assignments",
-                "3",
-                "--duration_hours",
-                "2.5",
-                "--sandbox",
-            ],
-            input=self.DO_IT,
-        )
-        assert result.exit_code == 0
-        mturk.extend_hit.assert_called_once_with(
-            duration_hours=2.5, hit_id="some HIT ID", number=3
-        )
-
-    def test_duration_is_optional(self, extend, mturk):
-        result = CliRunner().invoke(
-            extend,
-            ["--hit_id", "some HIT ID", "--assignments", "3", "--sandbox"],
-            input=self.DO_IT,
-        )
-        assert result.exit_code == 0
-        mturk.extend_hit.assert_called_once_with(
-            duration_hours=None, hit_id="some HIT ID", number=3
-        )
-
-    def test_can_be_aborted_cleanly_after_warning(self, extend, mturk):
-        result = CliRunner().invoke(
-            extend,
-            [
-                "--hit_id",
-                "some HIT ID",
-                "--assignments",
-                "3",
-                "--duration_hours",
-                "2.5",
-                "--sandbox",
-            ],
-            input=self.DO_NOT_DO_IT,
-        )
-        assert result.exit_code == 0
-        mturk.extend_hit.assert_not_called()
-
-
-class TestRevoke:
-    DO_IT = "Y\n"
-    DO_NOT_DO_IT = "N\n"
-
-    @pytest.fixture
-    def revoke(self):
-        from dallinger.command_line import revoke
-
-        return revoke
-
-    @pytest.fixture
-    def mturk(self):
-        with mock.patch("dallinger.command_line.MTurkService") as mock_mturk:
-            mock_instance = mock.Mock()
-            mock_instance.get_qualification_type_by_name.return_value = "some qid"
-            mock_instance.get_workers_with_qualification.return_value = [
-                {"id": "some qid", "score": 1}
-            ]
-            mock_mturk.return_value = mock_instance
-
-            yield mock_instance
-
-    def test_revoke_single_worker_by_qualification_id(self, revoke, mturk):
-        result = CliRunner().invoke(
-            revoke,
-            [
-                "--qualification",
-                "some qid",
-                "--reason",
-                "some reason",
-                "some worker id",
-            ],
-            input=self.DO_IT,
-        )
-        assert result.exit_code == 0
-        mturk.revoke_qualification.assert_called_once_with(
-            "some qid", "some worker id", "some reason"
-        )
-
-    def test_can_be_aborted_cleanly_after_warning(self, revoke, mturk):
-        result = CliRunner().invoke(
-            revoke,
-            [
-                "--qualification",
-                "some qid",
-                "--reason",
-                "some reason",
-                "some worker id",
-            ],
-            input=self.DO_NOT_DO_IT,
-        )
-        assert result.exit_code == 0
-        mturk.revoke_qualification.assert_not_called()
-
-    def test_uses_mturk_sandbox_if_specified(self, revoke):
-        with mock.patch("dallinger.command_line.MTurkService") as mock_mturk:
-            mock_mturk.return_value = mock.Mock()
-            CliRunner().invoke(
-                revoke,
-                [
-                    "--sandbox",
-                    "--qualification",
-                    "some qid",
-                    "--reason",
-                    "some reason",
-                    "some worker id",
-                ],
-                input=self.DO_IT,
-            )
-            assert "sandbox=True" in str(mock_mturk.call_args_list[0])
-
-    def test_reason_has_a_default(self, revoke, mturk):
-        result = CliRunner().invoke(
-            revoke, ["--qualification", "some qid", "some worker id"], input=self.DO_IT
-        )
-        assert result.exit_code == 0
-        mturk.revoke_qualification.assert_called_once_with(
-            "some qid",
-            "some worker id",
-            "Revoking automatically assigned Dallinger qualification",
-        )
-
-    def test_raises_with_no_worker(self, revoke, mturk):
-        result = CliRunner().invoke(
-            revoke, ["--qualification", "some qid"], input=self.DO_IT
-        )
-        assert result.exit_code != 0
-        assert "at least one worker ID" in result.output
-
-    def test_raises_with_no_qualification(self, revoke, mturk):
-        result = CliRunner().invoke(revoke, ["some worker id"], input=self.DO_IT)
-        assert result.exit_code != 0
-        assert "at least one worker ID" in result.output
-
-    def test_revoke_for_multiple_workers(self, revoke, mturk):
-        result = CliRunner().invoke(
-            revoke,
-            [
-                "--qualification",
-                "some qid",
-                "--reason",
-                "some reason",
-                "worker1",
-                "worker2",
-            ],
-            input=self.DO_IT,
-        )
-        assert result.exit_code == 0
-        mturk.revoke_qualification.assert_has_calls(
-            [
-                mock.call("some qid", "worker1", "some reason"),
-                mock.call("some qid", "worker2", "some reason"),
-            ]
-        )
-
-    def test_use_qualification_name(self, revoke, mturk):
-        mturk.get_qualification_type_by_name.return_value = {"id": "some qid"}
-        result = CliRunner().invoke(
-            revoke,
-            [
-                "--qualification",
-                "some qual name",
-                "--reason",
-                "some reason",
-                "--by_name",
-                "some worker id",
-            ],
-            input=self.DO_IT,
-        )
-        assert result.exit_code == 0
-        mturk.revoke_qualification.assert_called_once_with(
-            "some qid", "some worker id", "some reason"
-        )
-
-    def test_bad_qualification_name_shows_error(self, revoke, mturk):
-        mturk.get_qualification_type_by_name.return_value = None
-        result = CliRunner().invoke(
-            revoke,
-            [
-                "--qualification",
-                "some bad name",
-                "--reason",
-                "some reason",
-                "--by_name",
-                "some worker id",
-            ],
-            input=self.DO_IT,
-        )
-        assert result.exit_code == 2
-        assert 'No qualification with name "some bad name" exists.' in result.output
 
 
 class TestHibernate:
@@ -1697,39 +1235,12 @@ class TestDestroy:
 
     @pytest.mark.slow
     def test_calls_destroy(self, destroy, heroku):
-        CliRunner().invoke(
-            destroy, ["--app", "some-app-uid", "--yes", "--no-expire-hit"]
-        )
+        CliRunner().invoke(destroy, ["--app", "some-app-uid", "--yes"])
         heroku.destroy.assert_called_once()
-
-    def test_destroy_expires_hits(self, destroy, heroku, mturk):
-        CliRunner().invoke(destroy, ["--app", "some-app-uid", "--yes", "--expire-hit"])
-        heroku.destroy.assert_called_once()
-        mturk_instance = mturk.return_value
-        mturk_instance.get_hits.assert_called_once()
-        mturk_instance.expire_hit.assert_called()
-
-    def test_destroy_no_expire_hits(self, destroy, heroku, mturk):
-        CliRunner().invoke(
-            destroy, ["--app", "some-app-uid", "--yes", "--no-expire-hit"]
-        )
-        heroku.destroy.assert_called_once()
-        mturk_instance = mturk.return_value
-        mturk_instance.get_hits.assert_not_called()
-        mturk_instance.expire_hit.assert_not_called()
 
     def test_requires_confirmation(self, destroy, heroku):
         CliRunner().invoke(destroy, ["--app", "some-app-uid"])
         heroku.destroy.assert_not_called()
-
-    def test_destroy_expire_uses_sandbox(self, destroy, heroku, mturk):
-        CliRunner().invoke(
-            destroy, ["--app", "some-app-uid", "--yes", "--expire-hit", "--sandbox"]
-        )
-        assert "sandbox=True" in str(mturk.call_args_list[0])
-        mturk_instance = mturk.return_value
-        mturk_instance.get_hits.assert_called_once()
-        mturk_instance.expire_hit.assert_called()
 
 
 class TestLogs:
@@ -1785,12 +1296,7 @@ class TestMonitor:
     def test_opens_browsers(self, monitor, heroku, browser, command_line_check_call):
         heroku.dashboard_url = "fake-dashboard-url"
         CliRunner().invoke(monitor, ["--app", "some-app-uid"])
-        browser.open.assert_has_calls(
-            [
-                mock.call("fake-dashboard-url"),
-                mock.call("https://requester.mturk.com/mturk/manageHITs"),
-            ]
-        )
+        browser.open.assert_called_once_with("fake-dashboard-url")
 
     def test_calls_open_with_db_uri(
         self, monitor, heroku, browser, command_line_check_call
@@ -1818,78 +1324,142 @@ class TestMonitor:
 
 class TestHits:
     @pytest.fixture
-    def output(self):
-        with mock.patch("dallinger.command_line.Output") as mock_data:
-            output_instance = mock.Mock()
-            mock_data.return_value = output_instance
-            yield output_instance
-
-    @pytest.fixture
     def hits(self):
         from dallinger.command_line import hits
 
         return hits
 
-    @pytest.fixture
-    def expire(self):
-        from dallinger.command_line import expire
-
-        return expire
-
-    def test_hits_allows_specifying_app_id(self, hits, mturk):
-        result = CliRunner().invoke(hits, ["--app", "exp-id-2"])
+    def test_hits_allows_specifying_app_id(self, hits):
+        mock_recruiter = mock.Mock()
+        with mock.patch(
+            "dallinger.command_line.by_name", return_value=mock_recruiter
+        ) as mock_by_name:
+            result = CliRunner().invoke(hits, ["--app", "exp-id-2"])
         assert result.exit_code == 0
-        mturk_instance = mturk.return_value
-        mturk_instance.get_hits.assert_called_once()
+        mock_by_name.assert_called_once_with("prolific")
+        mock_recruiter.hits.assert_called_once_with("exp-id-2", False)
 
-    def test_uses_mturk_sandbox_if_specified(self, hits, mturk):
-        CliRunner().invoke(hits, ["--sandbox", "--app", "exp-id-2"])
-        assert "sandbox=True" in str(mturk.call_args_list[0])
+    def test_hit_details_defaults_to_prolific(self):
+        from dallinger.command_line import hit_details
 
-    def test_expire_supports_specifying_app_id(self, expire, mturk):
-        result = CliRunner().invoke(expire, ["--app", "exp-id-2"])
+        mock_recruiter = mock.Mock()
+        mock_recruiter.hit_details.return_value = {"id": "study-1"}
+        with mock.patch(
+            "dallinger.command_line.by_name", return_value=mock_recruiter
+        ) as mock_by_name:
+            result = CliRunner().invoke(hit_details, ["--hit_id", "study-1"])
         assert result.exit_code == 0
-        mturk_instance = mturk.return_value
-        mturk_instance.get_hits.assert_called_once()
-        mturk_instance.expire_hit.assert_called()
+        mock_by_name.assert_called_once_with("prolific")
+        mock_recruiter.hit_details.assert_called_once_with("study-1", False)
 
-    def test_expire_supports_specifying_hit_id(self, expire, mturk):
-        result = CliRunner().invoke(expire, ["--hit_id", "some-hit-id"])
+    def test_copy_qualifications_defaults_to_prolific(self, tmp_path):
+        from dallinger.command_line import copy_qualifications
+
+        out_path = tmp_path / "quals.json"
+        mock_recruiter = mock.Mock()
+        mock_recruiter.get_qualifications.return_value = {"filters": []}
+        with mock.patch(
+            "dallinger.command_line.by_name", return_value=mock_recruiter
+        ) as mock_by_name:
+            result = CliRunner().invoke(
+                copy_qualifications,
+                ["--hit_id", "study-1", "--path", str(out_path)],
+            )
         assert result.exit_code == 0
-        mturk_instance = mturk.return_value
-        mturk_instance.get_hits.assert_not_called()
-        mturk_instance.expire_hit.assert_called_once()
+        mock_by_name.assert_called_once_with("prolific")
+        mock_recruiter.get_qualifications.assert_called_once_with("study-1", False)
 
-    def test_expire_no_hits(self, expire, mturk, output):
-        mturk_instance = mturk.return_value
-        mturk_instance.get_hits.return_value = []
-        result = CliRunner().invoke(expire, ["--app", "exp-id-2"])
-        assert result.exit_code == 1
-        mturk_instance.get_hits.assert_called_once()
-        mturk_instance.expire_hit.assert_not_called()
+    def test_pre_launch_checks_reject_missing_recruiter_in_non_debug(
+        self, active_config
+    ):
+        from dallinger.command_line.utils import run_pre_launch_checks
 
-    def test_expire_no_hits_sandbox(self, expire, mturk, output):
-        mturk_instance = mturk.return_value
-        mturk_instance.get_hits.return_value = []
-        result = CliRunner().invoke(expire, ["--app", "exp-id-2", "--sandbox"])
-        assert result.exit_code == 1
-        mturk_instance.get_hits.assert_called_once()
-        mturk_instance.expire_hit.assert_not_called()
+        active_config.extend({"mode": "sandbox"})
+        with pytest.raises(ValueError, match="No recruiter configured"):
+            run_pre_launch_checks(config=active_config)
 
-    def test_expire_with_failure(self, expire, mturk, output):
-        mturk_instance = mturk.return_value
+    @pytest.mark.parametrize("recruiter_arg", ["prolific", "ProlificRecruiter"])
+    def test_prolific_sandbox_rejected_across_shared_commands(
+        self, hits, recruiter_arg
+    ):
+        from dallinger.command_line import copy_qualifications, hit_details
 
-        def mturk_raiser(*args, **kwargs):
-            from dallinger.mturk import MTurkServiceException
+        for cmd, extra in [
+            (hits, []),
+            (hit_details, ["--hit_id", "study-1"]),
+            (copy_qualifications, ["--hit_id", "study-1"]),
+        ]:
+            result = CliRunner().invoke(
+                cmd, ["--recruiter", recruiter_arg, "--sandbox", *extra]
+            )
+            assert result.exit_code == 2
+            assert "Prolific does not have a sandbox mode" in result.output
 
-            raise MTurkServiceException()
+    def test_hit_details_requires_hit_id(self):
+        from dallinger.command_line import hit_details
 
-        mturk_instance.expire_hit.side_effect = mturk_raiser
-        result = CliRunner().invoke(expire, ["--app", "exp-id-2"])
-        assert result.exit_code == 1
-        mturk_instance.get_hits.assert_called_once()
-        mturk_instance.expire_hit.assert_called_once_with(hit_id="fake-hit-id")
-        assert "Could not expire 1 hit[s]:" in str(output.log.call_args_list[0])
+        result = CliRunner().invoke(hit_details, [])
+        assert result.exit_code == 2
+        assert "--hit_id" in result.output
+
+    def test_copy_qualifications_requires_hit_id(self):
+        from dallinger.command_line import copy_qualifications
+
+        result = CliRunner().invoke(copy_qualifications, [])
+        assert result.exit_code == 2
+        assert "--hit_id" in result.output
+
+    def test_docker_deploy_image_binds_image_option(self):
+        from dallinger.command_line.docker import deploy_image
+
+        with (
+            mock.patch("dallinger.command_line.docker.get_config") as mock_get_config,
+            mock.patch(
+                "dallinger.command_line.docker.Heroku3Client",
+                side_effect=RuntimeError("stop-before-network"),
+            ),
+            mock.patch("dallinger.command_line.docker.netrc.netrc") as mock_netrc,
+        ):
+            mock_cfg = mock.MagicMock()
+            mock_cfg.get.return_value = "val"
+            mock_cfg.__getitem__.return_value = "val"
+            mock_get_config.return_value = mock_cfg
+            mock_netrc.return_value.hosts = {"api.heroku.com": ("user", None, "pass")}
+            result = CliRunner().invoke(
+                deploy_image, ["--image", "ghcr.io/example/app:latest"]
+            )
+        assert isinstance(result.exception, RuntimeError)
+        assert "stop-before-network" in str(result.exception)
+
+    @pytest.mark.parametrize(
+        "extra_args",
+        [
+            ["-c", "recruiter", "mturk"],
+            ["-c", "recruiters", "mturk: 1, bots: 2"],
+        ],
+    )
+    def test_docker_deploy_image_rejects_removed_recruiter_before_provisioning(
+        self, extra_args
+    ):
+        from dallinger.command_line.docker import deploy_image
+
+        with (
+            mock.patch("dallinger.command_line.docker.get_config") as mock_get_config,
+            mock.patch("dallinger.command_line.docker.Heroku3Client") as mock_heroku,
+            mock.patch("dallinger.command_line.docker.netrc.netrc") as mock_netrc,
+        ):
+            mock_cfg = mock.MagicMock()
+            mock_cfg.get.return_value = "val"
+            mock_cfg.__getitem__.return_value = "val"
+            mock_get_config.return_value = mock_cfg
+            mock_netrc.return_value.hosts = {"api.heroku.com": ("user", None, "pass")}
+            result = CliRunner().invoke(
+                deploy_image,
+                ["--image", "ghcr.io/example/app:latest", *extra_args],
+            )
+        assert isinstance(result.exception, NotImplementedError)
+        assert "September 30, 2026" in str(result.exception)
+        mock_heroku.assert_not_called()
 
 
 @pytest.mark.usefixtures("patch_netrc")

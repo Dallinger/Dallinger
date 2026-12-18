@@ -3219,6 +3219,7 @@ def _deploy_in_mode(
     if not allow_private_ip and not update:
         _check_classic_ingress_reachable(server, ingress)
     config = get_config(load=True)
+    config.extend({"mode": mode})
     config_options = _apply_config_options(config, config_options)
     if (push_build or local_build) and not config.get("docker_image_name", None):
         image_base_name(config, None, _PUSH_OPTIONS)

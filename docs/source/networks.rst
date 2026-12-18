@@ -185,9 +185,9 @@ in succession.
 DelayedChain
 ^^^^^^^^^^^^
 
-DelayedChain is a special Chain network designed to work within the limits of
-MTurk configuration, which sometimes requires at least 10 participants from
-the start. In this case, for a Chain network, it would be impractical to make
+DelayedChain is a special Chain network designed to work with recruiters that
+require at least 10 participants from the start. In this case, for a Chain
+network, it would be impractical to make
 participants sign on from the beginning and then wait for their turn  in the
 Chain for a long time. To avoid this, DelayedChain basically ignores the
 first 9 participants, and then starts the Chain from the 10th participant on.

@@ -7,14 +7,12 @@ import os
 import random
 import re
 import string
-import time
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from statistics import median
 from typing import Optional
 
 import flask
-import requests
 from sqlalchemy import func
 
 from dallinger import dev_logging
@@ -27,17 +25,8 @@ from dallinger.experiment_server.utils import (
     success_response,
 )
 from dallinger.experiment_server.worker_events import worker_function
-from dallinger.heroku import tools as heroku_tools
 from dallinger.models import Participant, Recruitment
-from dallinger.mturk import (
-    DuplicateQualificationNameError,
-    MTurkQualificationRequirements,
-    MTurkQuestions,
-    MTurkService,
-    MTurkServiceException,
-    QualificationNotFoundException,
-)
-from dallinger.notifications import MessengerError, admin_notifier, get_mailer
+from dallinger.notifications import admin_notifier, get_mailer
 from dallinger.prolific import (
     ProlificScreenOutDenied,
     ProlificServiceException,
@@ -45,7 +34,6 @@ from dallinger.prolific import (
     prolific_service_from_config,
 )
 from dallinger.utils import (
-    ParticipationTime,
     generate_random_id,
     get_base_url,
     get_exp_klass,
@@ -117,6 +105,13 @@ def run_status_check():
     )
 
     for nick, participants in participants_by_recruiter_nick.items():
+        if is_removed_recruiter(nick):
+            logger.warning(
+                "Skipping status check for %d participant(s) from removed recruiter %r.",
+                len(participants),
+                nick,
+            )
+            continue
         recruiter = by_name(nick)
         recruiter.verify_status_of(participants)
         session.commit()
@@ -169,7 +164,7 @@ class Recruiter:
 
     nickname = None
     entry_params = ("hitId", "assignmentId", "workerId")
-    external_submission_url = None  # MTurkRecruiter, for one, overides this
+    external_submission_url = None  # Subclasses such as ProlificRecruiter override this
     supports_delayed_publishing = False
     # True if recruit() logs NEW_RECRUIT_LOG_PREFIX lines, which the debug
     # deployment turns into browser windows. MultiRecruiter leaves this False;
@@ -241,10 +236,6 @@ class Recruiter:
     def assign_experiment_qualifications(self, worker_id, qualifications):
         """Assigns recruiter-specific qualifications to a worker, if supported."""
         pass
-
-    def compensate_worker(self, *args, **kwargs):
-        """A recruiter may provide a means to directly compensate a worker."""
-        raise NotImplementedError
 
     def exit_response(self, experiment, participant):
         """The recruiter returns an appropriate page on experiment/questionnaire
@@ -408,10 +399,9 @@ class Recruiter:
 
     def validate_config(self, **kwargs):
         """Validates config variables. Override this method for recruiter-specific validation."""
+        config = getattr(self, "config", None) or get_config()
         if not self.supports_delayed_publishing:
-            assert self.config.get(
-                "publish_experiment", self.publish_experiment_default
-            ), (
+            assert config.get("publish_experiment", self.publish_experiment_default), (
                 f"{type(self).__name__} does not support delayed experiment publishing. Set `publish_experiment=true` in your experiment config!"
             )
 
@@ -813,9 +803,7 @@ class ProlificRecruiter(Recruiter):
     def close_recruitment(self):
         """Do nothing.
 
-        In part to be consistent with the MTurkRecruiter, which cannot expire
-        HITs for technical reasons (see that class's docstring for more details),
-        we do not automatically end a Prolific Study. This must be done by the
+        We do not automatically end a Prolific Study; this must be done by the
         researcher through the Prolific UI.
         """
         logger.info(
@@ -1386,162 +1374,6 @@ class SimulatedRecruiter(Recruiter):
         pass
 
 
-mturk_resubmit_whimsical = """Dearest Friend,
-
-I am writing to let you know that at {s.when}, during my regular (and thoroughly
-enjoyable) perousal of the most charming participant data table, I happened to
-notice that assignment {s.assignment_id} has been taking longer than we were
-expecting. I recall you had suggested {s.allowed_minutes:.0f} minutes as an upper
-limit for what was an acceptable length of time for each assignement, however
-this assignment had been underway for a shocking {s.active_minutes:.0f} minutes, a
-full {s.excess_minutes:.0f} minutes over your allowance. I immediately dispatched a
-telegram to our mutual friends at AWS and they were able to assure me that
-although the notification had failed to be correctly processed, the assignment
-had in fact been completed. Rather than trouble you, I dealt with this myself
-and I can assure you there is no immediate cause for concern. Nonetheless, for
-my own peace of mind, I would appreciate you taking the time to look into this
-matter at your earliest convenience.
-
-I remain your faithful and obedient servant,
-
-William H. Dallinger
-
-P.S. Please do not respond to this message, I am busy with other matters.
-"""
-
-
-mturk_resubmit = """Dear experimenter,
-
-This is an automated email from Dallinger. You are receiving this email because
-the Dallinger platform has discovered evidence that a notification from Amazon
-Web Services failed to arrive at the server. Dallinger has automatically
-contacted AWS and has determined the dropped notification was a submitted
-notification (i.e. the participant has finished the experiment). This is a non-
-fatal error and so Dallinger has auto-corrected the problem. Nonetheless you may
-wish to check the database.
-
-Best,
-The Dallinger dev. team.
-
-Error details:
-Assignment: {s.assignment_id}
-Allowed time: {s.allowed_minutes:.0f} minute(s)
-Time since participant started: {s.active_minutes:.0f}
-"""
-
-
-mturk_cancelled_hit_whimsical = """Dearest Friend,
-
-I am afraid I write to you with most grave tidings. At {s.when}, during a
-routine check of the usually most delightful participant data table, I happened
-to notice that assignment {s.assignment_id} has been taking longer than we were
-expecting. I recall you had suggested {s.allowed_minutes:.0f} minutes as an upper
-limit for what was an acceptable length of time for each assignment, however
-this assignment had been underway for a shocking {s.active_minutes:.0f} minutes, a
-full {s.excess_minutes:.0f} minutes over your allowance. I immediately dispatched a
-telegram to our mutual friends at AWS and they infact informed me that they had
-already sent us a notification which we must have failed to process, implying
-that the assignment had not been successfully completed. Of course when the
-seriousness of this scenario dawned on me I had to depend on my trusting walking
-stick for support: without the notification I didn't know to remove the old
-assignment's data from the tables and AWS will have already sent their
-replacement, meaning that the tables may already be in a most unsound state!
-
-I am sorry to trouble you with this, however, I do not know how to proceed so
-rather than trying to remedy the scenario myself, I have instead temporarily
-ceased operations by expiring the HIT with the fellows at AWS and have
-refrained from posting any further invitations myself. Once you see fit I
-would be most appreciative if you could attend to this issue with the caution,
-sensitivity and intelligence for which I know you so well.
-
-I remain your faithful and
-obedient servant,
-William H. Dallinger
-
-P.S. Please do not respond to this
-message, I am busy with other matters.
-"""
-
-cancelled_hit = """Dear experimenter,
-
-This is an automated email from Dallinger. You are receiving this email because
-the Dallinger platform has discovered evidence that a notification from Amazon
-Web Services failed to arrive at the server. Dallinger has automatically
-contacted AWS and has determined the dropped notification was an
-abandoned/returned notification (i.e. the participant had returned the
-experiment or had run out of time). This is a serious error and so Dallinger has
-paused the experiment - expiring the HIT on MTurk and setting auto_recruit to
-false. Participants currently playing will be able to finish, however no further
-participants will be recruited until you do so manually. We strongly suggest you
-use the details below to check the database to make sure the missing
-notification has not caused additional problems before resuming. If you are
-receiving a lot of these emails this suggests something is wrong with your
-experiment code.
-
-Best,
-
-The Dallinger dev. team.
-
-Error details:
-Assignment: {s.assignment_id}
-
-Allowed time (minutes): {s.allowed_minutes:.0f}
-Time since participant started: {s.active_minutes:.0f}
-"""
-
-
-class MTurkHITMessages:
-    @staticmethod
-    def by_flavor(summary, whimsical):
-        if whimsical:
-            return WhimsicalMTurkHITMessages(summary)
-        return MTurkHITMessages(summary)
-
-    _templates = {
-        "resubmitted": {
-            "subject": "Dallinger automated email - minor error.",
-            "template": mturk_resubmit,
-        },
-        "cancelled": {
-            "subject": "Dallinger automated email - major error.",
-            "template": cancelled_hit,
-        },
-    }
-
-    def __init__(self, summary):
-        self.summary = summary
-
-    def resubmitted_msg(self):
-        return self._build("resubmitted")
-
-    def hit_cancelled_msg(self):
-        return self._build("cancelled")
-
-    def _build(self, category):
-        data = self._templates[category]
-        return {
-            "body": data["template"].format(s=self.summary),
-            "subject": data["subject"],
-        }
-
-
-class WhimsicalMTurkHITMessages(MTurkHITMessages):
-    _templates = {
-        "resubmitted": {
-            "subject": "A matter of minor concern.",
-            "template": mturk_resubmit_whimsical,
-        },
-        "cancelled": {
-            "subject": "Most troubling news.",
-            "template": mturk_cancelled_hit_whimsical,
-        },
-    }
-
-
-class MTurkRecruiterException(Exception):
-    """Custom exception for MTurkRecruiter"""
-
-
 class RedisStore:
     """A wrapper around redis, to handle value decoding on retrieval,
     and easy cleanup of all managed keys via a prefix applied to all
@@ -1571,539 +1403,6 @@ class RedisStore:
 
     def _prefixed(self, key):
         return "{}:{}".format(self._prefix, key)
-
-
-def _run_mturk_qualification_assignment(worker_id, qualifications):
-    """Provides a way to run qualification assignment asynchronously.
-
-    TODO: could be made general:
-        1. pass in recruiter nickname
-        2. instantiate recruiter
-        3. recruiter._assign_experiment_qualifications(worker_id, qualifications)
-
-    """
-    recruiter = MTurkRecruiter()
-    recruiter._assign_experiment_qualifications(worker_id, qualifications)
-
-
-class MTurkRecruiter(Recruiter):
-    """Recruit participants from Amazon Mechanical Turk"""
-
-    nickname = "mturk"
-
-    def __init__(self, *args, **kwargs):
-        super().__init__()
-        self.config = get_config(load=True)
-        base_url = get_base_url()
-        self.ad_url = "{}/ad?recruiter={}".format(base_url, self.nickname)
-        self.notification_url = "{}/mturk-sns-listener".format(base_url)
-        self.hit_domain = os.getenv("HOST")
-        self.mturkservice = MTurkService(
-            aws_access_key_id=self.config.get("aws_access_key_id"),
-            aws_secret_access_key=self.config.get("aws_secret_access_key"),
-            region_name=self.config.get("aws_region"),
-            sandbox=self.config.get("mode") != "live",
-        )
-        self.notifies_admin = admin_notifier(self.config)
-        self.mailer = get_mailer(self.config)
-        self.store = kwargs.get("store") or RedisStore()
-
-    def exit_response(self, experiment, participant):
-        return flask.render_template(
-            "exit_recruiter_mturk.html",
-            hitid=participant.hit_id,
-            assignmentid=participant.assignment_id,
-            workerid=participant.worker_id,
-            external_submit_url=self.external_submission_url,
-        )
-
-    @property
-    def external_submission_url(self):
-        """On experiment completion, participants are returned to
-        the Mechanical Turk site to submit their HIT, which in turn triggers
-        notifications to the /mturk-sns-listener route.
-        """
-        if self.is_sandbox:
-            return "https://workersandbox.mturk.com/mturk/externalSubmit"
-        return "https://www.mturk.com/mturk/externalSubmit"
-
-    def open_recruitment(self, n=1):
-        """Open a connection to AWS MTurk and create a HIT."""
-        logger.debug("Opening MTurk recruitment for {} participants".format(n))
-        if self.is_in_progress:
-            raise MTurkRecruiterException(
-                "Tried to open recruitment on already open recruiter."
-            )
-
-        if self.hit_domain is None:
-            raise MTurkRecruiterException("Can't run a HIT from localhost")
-
-        self.mturkservice.check_credentials()
-
-        hit_request = {
-            "experiment_id": self.config.get("id"),
-            "max_assignments": n,
-            "title": "{} ({})".format(
-                self.config.get("title"), heroku_tools.app_name(self.config.get("id"))
-            ),
-            "description": self.config.get("description"),
-            "keywords": self._config_to_list("keywords"),
-            "reward": self.config.get("base_payment"),
-            "duration_hours": self.config.get("duration"),
-            "lifetime_days": self.config.get("lifetime"),
-            "question": MTurkQuestions.external(self.ad_url),
-            "notification_url": self.notification_url,
-            "annotation": self.config.get("id"),
-            "qualifications": self._build_required_hit_qualifications(),
-        }
-        hit_info = self.mturkservice.create_hit(**hit_request)
-        self._record_current_hit_id(hit_info["id"])
-        url = hit_info["worker_url"]
-
-        return {
-            "items": [url],
-            "message": "HIT now published to Amazon Mechanical Turk",
-        }
-
-    def assign_experiment_qualifications(self, worker_id, qualifications):
-        """Assigns MTurk Qualifications to a worker.
-
-        This can be slow, and the call originates with a web request to the
-        /worker_complete route, which we don't want to time out.
-        Since we don't need to return a value, we can offload the work to
-        an async worker.
-
-        @param worker_id       string  the MTurk worker ID
-        @param qualifications  list of dict w/   `name`, `description` and
-                               (optional) `score` keys
-        """
-        q = get_queue()
-        q.enqueue(_run_mturk_qualification_assignment, worker_id, qualifications)
-
-    def _assign_experiment_qualifications(self, worker_id, qualifications):
-        # Called from an async worker.
-        by_name = {qual["name"]: qual for qual in qualifications}
-        result = self._ensure_mturk_qualifications(qualifications)
-        for qual in result["new_qualifications"]:
-            score = by_name[qual["name"]].get("score")
-            if score is not None:
-                self.mturkservice.assign_qualification(
-                    qual["id"], worker_id, qual["score"]
-                )
-            else:
-                self.mturkservice.increment_qualification_score(qual["id"], worker_id)
-        for name in result["existing_qualifications"]:
-            score = by_name[name].get("score")
-            if score is not None:
-                self.mturkservice.assign_named_qualification(name, worker_id, score)
-            else:
-                self.mturkservice.increment_named_qualification_score(name, worker_id)
-
-    def compensate_worker(self, worker_id, email, dollars, notify=True):
-        """Pay a worker by means of a special HIT that only they can see."""
-        try:
-            qualification = self.mturkservice.create_qualification_type(
-                name="Dallinger Compensation Qualification - {}".format(
-                    generate_random_id()
-                ),
-                description=(
-                    "You have received a qualification to allow you to complete a "
-                    "compensation HIT from Dallinger for ${}.".format(dollars)
-                ),
-            )
-        except Exception as ex:
-            handle_and_raise_recruitment_error(
-                MTurkServiceException(
-                    "Failed to create compensation qualification: {}".format(str(ex))
-                )
-            )
-        qid = qualification["id"]
-        self.mturkservice.assign_qualification(qid, worker_id, 1, notify=notify)
-        hit_request = {
-            "experiment_id": "(compensation only)",
-            "max_assignments": 1,
-            "title": "Dallinger Compensation HIT",
-            "description": "For compensation only; no task required.",
-            "keywords": [],
-            "reward": float(dollars),
-            "duration_hours": 1,
-            "lifetime_days": 3,
-            "question": MTurkQuestions.compensation(sandbox=self.is_sandbox),
-            "qualifications": [MTurkQualificationRequirements.must_have(qid)],
-            "do_subscribe": False,
-        }
-        hit_info = self.mturkservice.create_hit(**hit_request)
-        if email is not None:
-            message = {
-                "subject": "Dallinger Compensation HIT",
-                "sender": self.config.get("dallinger_email_address"),
-                "recipients": [email],
-                "body": (
-                    "A special compensation HIT is available for you to complete on MTurk.\n\n"
-                    "Title: {title}\n"
-                    "Reward: ${reward:.2f}\n"
-                    "URL: {worker_url}"
-                ).format(**hit_info),
-            }
-
-            self.mailer.send(**message)
-        else:
-            message = {}
-
-        return {"hit": hit_info, "qualification": qualification, "email": message}
-
-    def recruit(self, n=1):
-        """Recruit n new participants to an existing HIT"""
-        logger.debug("Recruiting {} MTurk participants".format(n))
-        if not self.config.get("auto_recruit"):
-            logger.debug("auto_recruit is False: recruitment suppressed")
-            return
-
-        hit_id = self.current_hit_id()
-        if hit_id is None:
-            logger.debug("no HIT in progress: recruitment aborted")
-            return
-
-        try:
-            return self.mturkservice.extend_hit(
-                hit_id, number=n, duration_hours=self.config.get("duration")
-            )
-        except MTurkServiceException as ex:
-            handle_recruitment_error(ex)
-
-    def notify_duration_exceeded(self, participants, reference_time):
-        """The participant has exceed the maximum time for the activity,
-        defined in the "duration" config value. We need find out the assignment
-        status on MTurk and act based on this.
-        """
-        unsubmitted = []
-        for participant in participants:
-            summary = ParticipationTime(participant, reference_time, self.config)
-            status = self._mturk_status_for(participant)
-
-            if status == "Approved":
-                participant.status = "approved"
-                session.commit()
-            elif status == "Rejected":
-                participant.status = "rejected"
-                session.commit()
-            elif status == "Submitted":
-                self._resend_submitted_rest_notification_for(participant)
-                self._message_researcher(self._resubmitted_msg(summary))
-                logger.warning(
-                    "Error - submitted notification for participant {} missed. "
-                    "A replacement notification was created and sent, "
-                    "but proceed with caution.".format(participant.id)
-                )
-            else:
-                self._report_NotificationMissing_for(participant)
-                unsubmitted.append(summary)
-
-        disable_hit = self.config.get("disable_when_duration_exceeded")
-        if disable_hit and unsubmitted:
-            self._disable_autorecruit()
-            self.close_recruitment()
-            pick_one = unsubmitted[0]
-            # message the researcher about the one of the participants:
-            self._message_researcher(self._cancelled_msg(pick_one))
-            # Attempt to force-expire the hit via boto. It's possible
-            # that the HIT won't exist if the HIT has been deleted manually.
-            try:
-                self.mturkservice.expire_hit(pick_one.participant.hit_id)
-            except MTurkServiceException as ex:
-                handle_recruitment_error(ex)
-
-    def rejects_questionnaire_from(self, participant):
-        """Mechanical Turk participants submit their HITs on the MTurk site
-        (see external_submission_url), and MTurk then sends a notification
-        to Dallinger which is used to mark the assignment completed.
-
-        If a HIT has already been submitted, it's too late to submit the
-        questionnaire.
-        """
-        if participant.status != "working":
-            return (
-                "This participant has already sumbitted their HIT "
-                "on MTurk and can no longer submit the questionnaire"
-            )
-
-    def on_task_completion(self):
-        """MTurk will send its own notification when the worker
-        completes the HIT on that service.
-        """
-        return {
-            "new_status": "recruiter_submission_started",
-        }
-
-    def verify_status_of(self, participants: list[Participant]):
-        """We trust that locally recorded status is kept up to date,
-        because MTurk sends prompt SNS notifications when participants
-        submit, return, or abandon HITs.
-        """
-        logger.debug("MTurkRecruiter assuming all is well with participant status...")
-
-    def reward_bonus(self, participant, amount, reason):
-        """Reward the Turker for a specified assignment with a bonus."""
-        try:
-            return self.mturkservice.grant_bonus(
-                participant.assignment_id, amount, reason
-            )
-        except MTurkServiceException as ex:
-            handle_recruitment_error(ex)
-
-    @property
-    def is_in_progress(self):
-        """Does an MTurk HIT for the current experiment ID already exist?"""
-        return self.current_hit_id() is not None
-
-    def current_hit_id(self):
-        """Return the ID of the HIT associated with the active experiment ID
-        if any such HIT exists.
-        """
-        return self.store.get(self.hit_id_storage_key)
-
-    def approve_hit(self, assignment_id):
-        try:
-            return self.mturkservice.approve_assignment(assignment_id)
-        except MTurkServiceException as ex:
-            handle_recruitment_error(ex)
-
-    def close_recruitment(self):
-        """Do nothing.
-
-        Notifications of worker HIT submissions on MTurk seem to be
-        discontinued once a HIT has been expired. This means that we never
-        recieve notifications about HIT submissions from workers who, for
-        whatever reason, delay submitting their HIT. Since there are no
-        pressing issues caused by simply not automating HIT expiration,
-        this is the solution we've settled on for the past several years.
-
-        - `Jesse Snyder <https://github.com/jessesnyder/>__` Feb 1 2022
-        """
-        logger.info(
-            CLOSE_RECRUITMENT_LOG_PREFIX
-            + " The MTurk HIT stays open until it expires.",
-            extra=_RECRUITMENT_TOPIC,
-        )
-
-    @property
-    def is_sandbox(self):
-        return self.config.get("mode") == "sandbox"
-
-    @property
-    def hit_id_storage_key(self):
-        experiment_id = self.config.get("id")
-        return "{}:{}".format(self.__class__.__name__, experiment_id)
-
-    def _build_required_hit_qualifications(self):
-        # The Qualications an MTurk worker must have, or in the case of the
-        # blocklist, not have, in order for them to see and accept the HIT.
-        quals = []
-        reqs = MTurkQualificationRequirements
-        if self.config.get("approve_requirement") is not None:
-            quals.append(reqs.min_approval(self.config.get("approve_requirement")))
-        if self.config.get("us_only"):
-            quals.append(reqs.restrict_to_countries(["US"]))
-        for item in self._config_to_list("mturk_qualification_blocklist"):
-            qtype = self.mturkservice.get_qualification_type_by_name(item)
-            if qtype:
-                quals.append(reqs.must_not_have(qtype["id"]))
-        if self.config.get("mturk_qualification_requirements", None) is not None:
-            explicit_qualifications = json.loads(
-                self.config.get("mturk_qualification_requirements")
-            )
-            quals.extend(explicit_qualifications)
-
-        return quals
-
-    def _record_current_hit_id(self, hit_id):
-        self.store.set(self.hit_id_storage_key, hit_id)
-
-    def _mturk_status_for(self, participant):
-        try:
-            assignment = self.mturkservice.get_assignment(participant.assignment_id)
-            status = assignment["status"]
-        except Exception:
-            status = None
-        return status
-
-    def _disable_autorecruit(self):
-        heroku_app = heroku_tools.HerokuApp(self.config.get("heroku_app_id_root"))
-        args = json.dumps({"auto_recruit": "false"})
-        headers = heroku_tools.request_headers(self.config.get("heroku_auth_token"))
-        requests.patch(heroku_app.config_url, data=args, headers=headers)
-
-    def _resend_submitted_rest_notification_for(self, participant):
-        q = get_queue()
-        q.enqueue(
-            worker_function,
-            "RecruiterSubmissionComplete",
-            participant.assignment_id,
-            None,
-        )
-
-    def _report_NotificationMissing_for(self, participant):
-        q = get_queue()
-        q.enqueue(
-            worker_function, "NotificationMissing", participant.assignment_id, None
-        )
-
-    def _config_to_list(self, key):
-        # At some point we'll support lists, so all service code supports them,
-        # but the config system only supports strings for now, so we convert:
-        as_string = self.config.get(key, None)
-        if as_string is None:
-            return []
-        return [item.strip() for item in as_string.split(",") if item.strip()]
-
-    def _ensure_mturk_qualifications(self, qualifications):
-        """Create MTurk Qualifications for names that don't already exist,
-        but also return names that already do.
-        """
-        result = {"new_qualifications": [], "existing_qualifications": []}
-        for qual in qualifications:
-            name = qual["name"]
-            desc = qual["description"]
-            try:
-                result["new_qualifications"].append(
-                    {
-                        "name": name,
-                        "id": self.mturkservice.create_qualification_type(name, desc)[
-                            "id"
-                        ],
-                        "available": False,
-                    }
-                )
-            except DuplicateQualificationNameError:
-                result["existing_qualifications"].append(name)
-            except Exception as ex:
-                handle_and_raise_recruitment_error(
-                    MTurkServiceException(
-                        "Failed to create qualification: {}".format(str(ex))
-                    )
-                )
-
-        # We need to make sure the new qualifications are actually ready
-        # for assignment, as there's a small delay.
-        for tries in range(5):
-            for new in result["new_qualifications"]:
-                if new["available"]:
-                    continue
-                try:
-                    self.mturkservice.get_qualification_type_by_name(new["name"])
-                except QualificationNotFoundException:
-                    logger.warning(
-                        "Did not find qualification {}. Trying again...".format(
-                            new["name"]
-                        )
-                    )
-                    time.sleep(1)
-                else:
-                    new["available"] = True
-            if all([n["available"] for n in result["new_qualifications"]]):
-                break
-
-        unavailable = [q for q in result["new_qualifications"] if not q["available"]]
-        if unavailable:
-            logger.warning(
-                "After several attempts, some qualifications are still not ready "
-                "for assignment: {}".format(", ".join(unavailable))
-            )
-        # Return just the available among the new ones
-        result["new_qualifications"] = [
-            q for q in result["new_qualifications"] if q["available"]
-        ]
-
-        return result
-
-    def _resubmitted_msg(self, summary):
-        templates = MTurkHITMessages.by_flavor(summary, self.config.get("whimsical"))
-        return templates.resubmitted_msg()
-
-    def _cancelled_msg(self, summary):
-        templates = MTurkHITMessages.by_flavor(summary, self.config.get("whimsical"))
-        return templates.hit_cancelled_msg()
-
-    def _message_researcher(self, message):
-        try:
-            self.notifies_admin.send(message["subject"], message["body"])
-        except MessengerError as ex:
-            handle_recruitment_error(ex)
-
-    def load_service(self, sandbox):
-        from dallinger.command_line import _mturk_service_from_config
-
-        return _mturk_service_from_config(sandbox)
-
-    def _get_hits_from_app(self, service, app):
-        return service.get_hits(
-            hit_filter=lambda h: h.get("internal_name", None) == app
-        )
-
-    @property
-    def default_qualification_name(self):
-        return "mturk_qualifications.json"
-
-    def get_qualifications(self, hit_id, sandbox):
-        service = self.load_service(sandbox)
-        return service.get_study(hit_id)["QualificationRequirements"]
-
-    def validate_config(self, **kwargs):
-        super().validate_config()
-        mode = self.config.get("mode")
-        if mode not in ("sandbox", "live"):
-            raise MTurkRecruiterException(
-                '"{}" is not a valid mode for MTurk recruitment. '
-                'The value of "mode" must be either "sandbox" or "live"'.format(mode)
-            )
-
-
-class RedisTally:
-    _key = "num_recruited"
-
-    def __init__(self):
-        redis_conn.set(self._key, 0)
-
-    def increment(self, count):
-        redis_conn.incr(self._key, count)
-
-    @property
-    def current(self):
-        return int(redis_conn.get(self._key))
-
-
-class MTurkLargeRecruiter(MTurkRecruiter):
-    nickname = "mturklarge"
-    pool_size = 10
-
-    def __init__(self, *args, **kwargs):
-        self.counter = kwargs.get("counter") or RedisTally()
-        super(MTurkLargeRecruiter, self).__init__(*args, **kwargs)
-
-    def open_recruitment(self, n=1):
-        logger.debug("Opening MTurkLarge recruitment for {} participants".format(n))
-        if self.is_in_progress:
-            raise MTurkRecruiterException(
-                "Tried to open recruitment on already open recruiter."
-            )
-        self.counter.increment(n)
-        to_recruit = max(n, self.pool_size)
-        return super(MTurkLargeRecruiter, self).open_recruitment(to_recruit)
-
-    def recruit(self, n=1):
-        logger.debug("Recruiting {} MTurkLarge participants".format(n))
-        if not self.config.get("auto_recruit"):
-            logger.debug("auto_recruit is False: recruitment suppressed")
-            return
-
-        needed = max(0, n - self.remaining_pool)
-        self.counter.increment(n)
-        if needed:
-            return super(MTurkLargeRecruiter, self).recruit(needed)
-
-    @property
-    def remaining_pool(self):
-        return max(0, self.pool_size - self.counter.current)
 
 
 class BotRecruiter(Recruiter):
@@ -2191,24 +1490,29 @@ class BotRecruiter(Recruiter):
 class MultiRecruiter(Recruiter):
     nickname = "multi"
 
-    # recruiter spec e.g. recruiters = bots: 5, mturk: 1
+    # recruiter spec e.g. recruiters = bots: 5, prolific: 1
     SPEC_RE = re.compile(r"(\w+):\s*(\d+)")
 
     def __init__(self):
         super(MultiRecruiter, self).__init__()
+        self.config = get_config()
         self.spec = self.parse_spec()
 
     def parse_spec(self):
         """Parse the specification of how to recruit participants.
 
-        Example: recruiters = bots: 5, mturk: 1
+        Example: recruiters = bots: 5, prolific: 1
         """
         return self._parse_spec(get_config().get("recruiters"))
 
     @classmethod
     def _parse_spec(cls, spec):
-        """Return ``(name, count)`` pairs from a ``recruiters`` spec string."""
-        return [(m.group(1), int(m.group(2))) for m in cls.SPEC_RE.finditer(spec)]
+        """Reject retired recruiters before any quota can be recorded or opened."""
+        quotas = []
+        for name, count in cls.SPEC_RE.findall(spec):
+            _check_removed_recruiter(name)
+            quotas.append((name, int(count)))
+        return quotas
 
     def recruiters(self, n=1):
         """Iterator that provides recruiters along with the participant
@@ -2306,12 +1610,33 @@ def for_experiment(experiment):
     return experiment.recruiter
 
 
+_REMOVED_MTURK_RECRUITERS = frozenset(
+    {"mturk", "mturklarge", "mturkrecruiter", "mturklargerecruiter"}
+)
+_MTURK_REMOVED_MESSAGE = (
+    "Amazon Mechanical Turk permanently closed on September 30, 2026, "
+    "and MTurk recruiter support has been removed from Dallinger. "
+    "Please configure a supported recruiter (such as 'prolific', 'hotair', or 'bots')."
+)
+
+
+def is_removed_recruiter(name):
+    """Return True if ``name`` refers to a removed MTurk recruiter."""
+    return isinstance(name, str) and name.lower() in _REMOVED_MTURK_RECRUITERS
+
+
+def _check_removed_recruiter(name):
+    """Raise NotImplementedError if ``name`` refers to a removed MTurk recruiter."""
+    if is_removed_recruiter(name):
+        raise NotImplementedError(_MTURK_REMOVED_MESSAGE)
+
+
 def from_config(config) -> Recruiter:
     """Return a Recruiter instance based on the configuration.
 
     Default is HotAirRecruiter in debug mode (unless we're using
-    the bot recruiter, which can be used in debug mode)
-    and the MTurkRecruiter in other modes.
+    the bot recruiter, which can be used in debug mode). Outside debug mode,
+    an explicit ``recruiter`` must be configured.
     """
     klass = class_from_config(config)
     return klass() if klass is not None else None
@@ -2333,6 +1658,14 @@ def class_from_config(config):
     type or None
         A Recruiter subclass, or None if ``debug_recruiter`` names an
         unknown recruiter.
+
+    Raises
+    ------
+    ValueError
+        If no recruiter is configured outside debug mode.
+    NotImplementedError
+        If ``recruiter`` or ``debug_recruiter`` names a removed MTurk
+        recruiter, or if ``recruiter`` names an unknown recruiter.
     """
     debug_mode = config.get("mode") == "debug"
     name = config.get("recruiter", None)
@@ -2343,6 +1676,7 @@ def class_from_config(config):
         return HotAirRecruiter
 
     if name is not None:
+        _check_removed_recruiter(name)
         klass = _class_by_name(name)
 
         # Special case 2: may run BotRecruiter or MultiRecruiter in any mode
@@ -2358,7 +1692,9 @@ def class_from_config(config):
         if klass is not None and issubclass(klass, ProlificRecruiter):
             return _class_by_name("devprolific")
 
-        return _class_by_name(config.get("debug_recruiter", "HotAirRecruiter"))
+        debug_recruiter = config.get("debug_recruiter", "HotAirRecruiter")
+        _check_removed_recruiter(debug_recruiter)
+        return _class_by_name(debug_recruiter)
 
     # Configured recruiter:
     if klass is not None:
@@ -2367,8 +1703,10 @@ def class_from_config(config):
     if name:
         raise NotImplementedError("No such recruiter {}".format(name))
 
-    # Default if we're not in debug mode:
-    return MTurkRecruiter
+    raise ValueError(
+        "No recruiter configured. Specify a supported 'recruiter' in config.txt "
+        "(such as 'prolific', 'hotair', or 'bots')."
+    )
 
 
 def config_opens_participant_browsers(config):
@@ -2426,6 +1764,7 @@ def by_name(name, **kwargs):
 
     Actual class names and known nicknames are both supported.
     """
+    _check_removed_recruiter(name)
     klass = _class_by_name(name)
     if klass is not None:
         return klass(**kwargs)

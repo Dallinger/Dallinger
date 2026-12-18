@@ -62,8 +62,6 @@ dependencies = [
     "six",
     "sqlalchemy<2",
     "tenacity",
-    "timeago",
-    "tzlocal",
     "urllib3",
     "user-agents",
     "uv",
