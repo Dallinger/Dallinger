@@ -360,7 +360,7 @@ pexpect==4.9.0
     # via
     #   dallinger
     #   ipython
-platformdirs==4.15.1
+platformdirs==4.16.0
     # via
     #   dallinger
     #   jupyter-core
