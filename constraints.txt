@@ -639,7 +639,7 @@ user-agents==2.2.0
     # via dallinger
 uv==0.13.15
     # via dallinger
-virtualenv==21.18.1
+virtualenv==21.19.0
     # via
     #   pre-commit
     #   tox
