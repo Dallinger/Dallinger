@@ -1507,8 +1507,12 @@ class MultiRecruiter(Recruiter):
 
     @classmethod
     def _parse_spec(cls, spec):
-        """Return ``(name, count)`` pairs from a ``recruiters`` spec string."""
-        return [(m.group(1), int(m.group(2))) for m in cls.SPEC_RE.finditer(spec)]
+        """Reject retired recruiters before any quota can be recorded or opened."""
+        quotas = []
+        for name, count in cls.SPEC_RE.findall(spec):
+            _check_removed_recruiter(name)
+            quotas.append((name, int(count)))
+        return quotas
 
     def recruiters(self, n=1):
         """Iterator that provides recruiters along with the participant

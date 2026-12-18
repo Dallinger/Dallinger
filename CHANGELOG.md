@@ -12,7 +12,8 @@
   infrastructure. Configuring an MTurk recruiter (`mturk`, `mturklarge`,
   `MTurkRecruiter`, `MTurkLargeRecruiter`) or the removed
   `mturk_qualification_blocklist` / `mturk_qualification_requirements` config
-  keys raises a clear error.
+  keys raises a clear error. `MultiRecruiter` rejects MTurk anywhere in the
+  `recruiters` list before starting or recording any recruitment.
 - Shared participant identifiers (`hit_id`, `assignment_id`, `worker_id`),
   historical dataset loading/export, and shared recruiter infrastructure
   (`RedisStore`, `dallinger hits`, `dallinger hit-details`,

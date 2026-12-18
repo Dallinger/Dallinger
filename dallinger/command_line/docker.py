@@ -292,8 +292,7 @@ def _validate_deploy_image_recruiter_options(config_dict):
         _check_removed_recruiter(config_dict.get(key))
     recruiters_spec = config_dict.get("recruiters")
     if isinstance(recruiters_spec, str) and recruiters_spec.strip():
-        for name, _ in MultiRecruiter._parse_spec(recruiters_spec):
-            _check_removed_recruiter(name)
+        MultiRecruiter._parse_spec(recruiters_spec)
 
 
 @docker.command()

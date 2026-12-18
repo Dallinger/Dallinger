@@ -100,11 +100,15 @@ class TestModuleFunctions:
         with pytest.raises(NotImplementedError, match="September 30, 2026"):
             mod.from_config(stub_config)
 
-    def test_multirecruiter_with_mturk_raises_on_validate(self, mod, active_config):
-        active_config.extend({"mode": "sandbox", "recruiters": "mturk: 1, bots: 1"})
-        rec = mod.MultiRecruiter()
+    @pytest.mark.parametrize("mode", ["debug", "sandbox", "live"])
+    def test_multirecruiter_rejects_later_mturk_quota_on_creation(
+        self, mod, active_config, mode
+    ):
+        active_config.extend(
+            {"mode": mode, "recruiter": "multi", "recruiters": "sim: 1, mturk: 1"}
+        )
         with pytest.raises(NotImplementedError, match="September 30, 2026"):
-            rec.validate_config()
+            mod.from_config(active_config)
 
     def test_replay_setting_dictates_recruiter(self, mod, active_config):
         active_config.extend(
