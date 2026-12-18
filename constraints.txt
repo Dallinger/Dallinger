@@ -146,8 +146,6 @@ h11==0.16.0
     # via
     #   httpcore2
     #   wsproto
-heroku3==5.2.1
-    # via dallinger
 honcho==2.0.0
     # via dallinger
 httpcore2==2.18.1
@@ -431,7 +429,6 @@ python-dateutil==4.0.0
     #   arrow
     #   botocore
     #   croniter
-    #   heroku3
     #   jupyter-client
     #   pandas
 python-discovery==1.9.14
@@ -469,7 +466,6 @@ requests==2.34.2
     # via
     #   dallinger
     #   docker
-    #   heroku3
     #   jupyterlab-server
     #   sphinx
     #   sphinxcontrib-spelling
@@ -504,9 +500,7 @@ send2trash==2.2.0
 simple-websocket==1.1.0
     # via flask-sock
 six==1.17.0
-    # via
-    #   dallinger
-    #   rfc3339-validator
+    # via rfc3339-validator
 sniffio==1.3.1
     # via trio
 snowballstemmer==3.2.1

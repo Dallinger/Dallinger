@@ -42,7 +42,6 @@ dependencies = [
     "flask-wtf",
     "gevent",
     "gunicorn[gevent]",
-    "heroku3",
     "honcho",
     "packaging",
     "paramiko>=5,<6",
@@ -58,8 +57,6 @@ dependencies = [
     "rich",
     "rq>=3,<4",
     "selenium",
-    # Required by heroku3, which imports six without declaring it in its package metadata.
-    "six",
     "sqlalchemy<2",
     "tenacity",
     "timeago",

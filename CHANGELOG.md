@@ -100,10 +100,12 @@
 
 ### Fixed
 
-- Declare `six` in `pyproject.toml` dependencies because `heroku3` imports it
-  without declaring it in its package metadata. Unconstrained installs broke on
-  import once `botocore>=1.45.0` allowed `python-dateutil>=4.0.0`, which
-  dropped its transitive `six` dependency.
+- `dallinger docker deploy-image` now uses the Heroku CLI and Platform API
+  instead of `heroku3`, removing the need for a direct `six` dependency. The
+  command accepts `--image` without running Docker locally and provisions
+  Heroku Key-Value Store in place of Redis To Go. Use Heroku CLI 11.15 or later
+  and run `heroku login` before deploying. Existing apps and source-based
+  Docker deploys are unchanged.
 - A worker whose jobs fill its pool stays registered with RQ for as long as
   those jobs may run. Before, its registration could lapse after the worker
   TTL plus 60 seconds, so a long job's worker disappeared from RQ's list of
