@@ -90,7 +90,7 @@ croniter==8.0.0
     # via rq
 cryptography==51.0.1
     # via paramiko
-debugpy==1.8.22
+debugpy==1.8.23
     # via ipykernel
 defusedxml==0.7.1
     # via
