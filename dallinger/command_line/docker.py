@@ -301,6 +301,8 @@ def _validate_deploy_image_overrides(overrides):
 
     for key, value in overrides.items():
         try:
+            if key == "mode":
+                raise ValueError("Set the deployment mode with --sandbox or --live.")
             if key in _HEROKU_IMAGE_ADDON_URLS:
                 raise ValueError(f"{key} is set by Heroku and cannot be overridden.")
             if key in _REMOVED_MTURK_KEYS:
@@ -351,14 +353,8 @@ def _wait_for_image_addons(session, app_name):
 
 
 @docker.command()
-@click.option(
-    "--sandbox",
-    "mode",
-    flag_value="sandbox",
-    help="Deploy in sandbox mode",
-    default=True,
-)
-@click.option("--live", "mode", flag_value="live", help="Deploy in live mode")
+@click.option("--sandbox", is_flag=True, help="Deploy in sandbox mode (default).")
+@click.option("--live", is_flag=True, help="Deploy in live mode.")
 @click.option(
     "--image",
     "image_name",
@@ -366,8 +362,11 @@ def _wait_for_image_addons(session, app_name):
     help="Name of the docker image to deploy",
 )
 @click.option("--config", "-c", "config_options", nargs=2, multiple=True)
-def deploy_image(image_name, mode, config_options):
+def deploy_image(image_name, sandbox, live, config_options):
     """Deploy Heroku app using a docker image."""
+    if sandbox and live:
+        raise click.UsageError("Choose either --sandbox or --live, not both.")
+    mode = "live" if live else "sandbox"
     overrides = dict(config_options)
     _validate_deploy_image_overrides(overrides)
 

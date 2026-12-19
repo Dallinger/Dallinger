@@ -32,6 +32,9 @@
 - `dallinger hits` now lists Prolific studies across all pages. The `--app`
   filter works across all pages as well.
 - Fixed `dallinger docker deploy-image --image` option binding (`image_name`).
+- `dallinger docker deploy-image` defaults to sandbox mode and requires `--live`
+  for live deployments. It rejects `-c mode` and simultaneous `--sandbox` and
+  `--live` flags before contacting Heroku, so the reported mode matches the deployment.
 - `dallinger docker deploy-image` now provisions Heroku Key-Value Store
   instead of the discontinued RedisToGo add-on, waits with a timeout for
   the add-ons' connection URLs, and no longer requires a local Docker

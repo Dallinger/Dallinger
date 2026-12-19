@@ -142,6 +142,10 @@ The command waits for both values before pushing the image to Heroku. If
 the deployment fails after the app is created, use the printed Heroku
 Dashboard link to inspect the app and remove any resources you no longer need.
 
+``deploy-image`` defaults to sandbox mode. Use ``--live`` for a live
+deployment. The command rejects ``-c mode`` and the combination of
+``--sandbox`` and ``--live`` before contacting Heroku.
+
 To deploy the image generated in the previous step in sandbox mode run:
 
 .. code-block:: shell

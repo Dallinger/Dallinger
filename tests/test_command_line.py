@@ -1470,15 +1470,16 @@ class TestDeployImage:
             yield request
 
     @pytest.mark.parametrize(
-        ("extra_options", "recruitment_config"),
+        ("extra_options", "expected_config"),
         [
-            ([], {}),
+            ([], {"mode": "sandbox"}),
             (
-                ["-c", "recruiter", " CustomImageRecruiter "],
-                {"recruiter": "CustomImageRecruiter"},
+                ["--live", "-c", "recruiter", " CustomImageRecruiter "],
+                {"mode": "live", "recruiter": "CustomImageRecruiter"},
             ),
             (
                 [
+                    "--sandbox",
                     "-c",
                     "recruiter",
                     "multi",
@@ -1486,7 +1487,11 @@ class TestDeployImage:
                     "recruiters",
                     "CustomImageRecruiter : 2",
                 ],
-                {"recruiter": "multi", "recruiters": "CustomImageRecruiter: 2"},
+                {
+                    "mode": "sandbox",
+                    "recruiter": "multi",
+                    "recruiters": "CustomImageRecruiter: 2",
+                },
             ),
         ],
     )
@@ -1498,7 +1503,7 @@ class TestDeployImage:
         app,
         read_config,
         extra_options,
-        recruitment_config,
+        expected_config,
         monkeypatch,
         tmp_path,
     ):
@@ -1534,14 +1539,35 @@ class TestDeployImage:
         )
         remote_config = app.update_config.call_args.args[0]
         assert not {"DATABASE_URL", "REDIS_URL"} & remote_config.keys()
+        assert f"Creating Heroku app in {expected_config['mode']} mode" in result.output
         assert {
             key: remote_config[key]
-            for key in ("recruiter", "recruiters")
+            for key in ("mode", "recruiter", "recruiters")
             if key in remote_config
-        } == recruitment_config
+        } == expected_config
         app.run_command.assert_called_once_with("dallinger-housekeeper initdb")
         assert launch.call_args.args[0] == "https://example.herokuapp.com/launch"
         assert Path.cwd() == tmp_path
+
+    @pytest.mark.parametrize(
+        "options",
+        [
+            ["--sandbox", "--live"],
+            ["--live", "--sandbox"],
+            ["-c", "mode", "live"],
+            ["--sandbox", "-c", "mode", "live"],
+            ["--live", "--config", "mode", "sandbox"],
+        ],
+    )
+    def test_rejects_conflicting_modes_before_provisioning(
+        self, invoke, patch_netrc, heroku_client, options
+    ):
+        heroku_client.side_effect = AssertionError("Should not contact Heroku")
+        result = invoke(["--image", "example/app", *options])
+        assert result.exit_code == 2, (result.output, result.exception)
+        assert "--sandbox" in result.output and "--live" in result.output
+        patch_netrc.assert_not_called()
+        heroku_client.assert_not_called()
 
     @pytest.mark.parametrize(
         ("key", "value", "message"),
