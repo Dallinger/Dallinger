@@ -573,7 +573,7 @@ tornado==6.6.2
     #   jupyterlab
     #   notebook
     #   terminado
-tox==4.69.1
+tox==4.71.0
     # via dallinger
 traitlets==5.16.1
     # via
