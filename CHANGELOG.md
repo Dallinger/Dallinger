@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- The `docker-ssh` smoke tests now publish HTTP and HTTPS only on `127.0.0.1`
+  to avoid port conflicts with the GitHub Actions runner proxy.
+
 ## [v13.2.0](https://github.com/dallinger/dallinger/tree/v13.2.0) (2026-12-15)
 
 ### Migration Notes

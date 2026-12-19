@@ -396,10 +396,11 @@ def docker_ssh_server():
         f"127.0.0.1:{registry_port}:{registry_port}",
         "-p",
         f"{ssh_port}:22",
+        # A wildcard bind conflicts with GitHub runners' proxy on 127.0.0.2:443.
         "-p",
-        "80:80",
+        "127.0.0.1:80:80",
         "-p",
-        "443:443",
+        "127.0.0.1:443:443",
         REGISTRY_IMAGE,
     ]
     run_target_command = [
