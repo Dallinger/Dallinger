@@ -1491,7 +1491,7 @@ class MultiRecruiter(Recruiter):
     nickname = "multi"
 
     # recruiter spec e.g. recruiters = bots: 5, prolific: 1
-    SPEC_RE = re.compile(r"(\w+):\s*(\d+)")
+    SPEC_RE = re.compile(r"(\w+)\s*:\s*(\d+)")
 
     def __init__(self):
         super(MultiRecruiter, self).__init__()
@@ -1507,9 +1507,18 @@ class MultiRecruiter(Recruiter):
 
     @classmethod
     def _parse_spec(cls, spec):
-        """Reject retired recruiters before any quota can be recorded or opened."""
+        """Parse the entire spec before any quota can be recorded or opened."""
         quotas = []
-        for name, count in cls.SPEC_RE.findall(spec):
+        if not spec.strip():
+            return quotas
+        for entry in spec.split(","):
+            match = cls.SPEC_RE.fullmatch(entry.strip())
+            if match is None:
+                raise ValueError(
+                    f"Invalid recruiter quota {entry.strip()!r}. "
+                    "Use a comma-separated list such as 'bots: 5, prolific: 1'."
+                )
+            name, count = match.groups()
             _check_removed_recruiter(name)
             quotas.append((name, int(count)))
         return quotas

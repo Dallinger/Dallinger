@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import time
 import uuid
+from contextlib import chdir
 from datetime import datetime
 from pathlib import Path
 from shlex import quote
@@ -15,6 +16,7 @@ import requests
 import tenacity
 import urllib3.exceptions
 from heroku3.core import Heroku as Heroku3Client
+from urllib3.util import Timeout
 
 from dallinger import heroku, registration
 from dallinger.command_line.utils import (
@@ -26,7 +28,7 @@ from dallinger.command_line.utils import (
     run_pre_launch_checks,
     verify_id,
 )
-from dallinger.config import get_config
+from dallinger.config import _REMOVED_MTURK_KEYS, get_config, raise_invalid_key_error
 from dallinger.deployment import handle_launch_data
 from dallinger.docker import postgres
 from dallinger.heroku.tools import HerokuApp
@@ -45,10 +47,18 @@ HEROKU_YML = abspath_from_egg("dallinger", "dallinger/docker/heroku.yml").read_t
 DOCKER_PUSH_TIMEOUT = 180
 DOCKER_PUSH_MAX_ATTEMPTS = 2
 
+HEROKU_IMAGE_ADDON_TIMEOUT = 600
+_HEROKU_IMAGE_ADDON_URLS = ("DATABASE_URL", "REDIS_URL")
+
 
 @click.group()
-def docker():
+@click.pass_context
+def docker(ctx):
     """Use docker for local debug and deployment."""
+    if ctx.invoked_subcommand == "deploy-image":
+        # Heroku builds from the public image; nothing uses the local daemon.
+        return
+
     import docker
 
     try:
@@ -284,15 +294,59 @@ REGISTRY_UNAUTHORIZED_HELP_TEXT = [
 ]
 
 
-def _validate_deploy_image_recruiter_options(config_dict):
-    """Reject explicitly configured removed MTurk recruiters before provisioning."""
+def _validate_deploy_image_overrides(overrides):
+    """Validate explicit overrides without loading the image or contacting Heroku."""
     from dallinger.recruiters import MultiRecruiter, _check_removed_recruiter
 
-    for key in ("recruiter", "debug_recruiter"):
-        _check_removed_recruiter(config_dict.get(key))
-    recruiters_spec = config_dict.get("recruiters")
-    if isinstance(recruiters_spec, str) and recruiters_spec.strip():
-        MultiRecruiter._parse_spec(recruiters_spec)
+    for key, value in overrides.items():
+        try:
+            if key in _HEROKU_IMAGE_ADDON_URLS:
+                raise ValueError(f"{key} is set by Heroku and cannot be overridden.")
+            if key in _REMOVED_MTURK_KEYS:
+                raise_invalid_key_error(key)
+            if key in ("recruiter", "debug_recruiter"):
+                name = value.strip()
+                if not name:
+                    raise ValueError(
+                        "Recruiter name cannot be blank. Specify a name or omit the override."
+                    )
+                _check_removed_recruiter(name)
+                overrides[key] = name
+            elif key == "recruiters":
+                quotas = MultiRecruiter._parse_spec(value)
+                overrides[key] = ", ".join(f"{name}: {count}" for name, count in quotas)
+        except (KeyError, NotImplementedError, ValueError) as exc:
+            raise click.BadParameter(exc.args[0], param_hint=f"-c {key}") from exc
+
+
+def _wait_for_image_addons(session, app_name):
+    """Poll for the managed config vars, bounding requests by the remaining wait."""
+    # heroku3's app.config() doesn't expose a timeout. Reuse its session for auth
+    # and API version headers.
+    config_url = f"https://api.heroku.com/apps/{app_name}/config-vars"
+    deadline = time.monotonic() + HEROKU_IMAGE_ADDON_TIMEOUT
+    missing = _HEROKU_IMAGE_ADDON_URLS
+    while (remaining := deadline - time.monotonic()) > 0:
+        try:
+            response = session.get(config_url, timeout=Timeout(total=remaining))
+            response.raise_for_status()
+            app_config = response.json()
+        except requests.exceptions.Timeout as exc:
+            raise click.ClickException(
+                f"Timed out checking add-ons for Heroku app {app_name}."
+            ) from exc
+        except requests.RequestException as exc:
+            raise click.ClickException(
+                f"Could not check add-ons for Heroku app {app_name}: {exc}"
+            ) from exc
+        missing = [key for key in _HEROKU_IMAGE_ADDON_URLS if not app_config.get(key)]
+        if not missing:
+            return
+        time.sleep(max(0, min(2, deadline - time.monotonic())))
+    raise click.ClickException(
+        f"Heroku app {app_name} is still missing {', '.join(missing)} after "
+        f"{HEROKU_IMAGE_ADDON_TIMEOUT} seconds. Check add-on provisioning."
+    )
 
 
 @docker.command()
@@ -313,6 +367,9 @@ def _validate_deploy_image_recruiter_options(config_dict):
 @click.option("--config", "-c", "config_options", nargs=2, multiple=True)
 def deploy_image(image_name, mode, config_options):
     """Deploy Heroku app using a docker image."""
+    overrides = dict(config_options)
+    _validate_deploy_image_overrides(overrides)
+
     config = get_config(load=True)
     dallinger_uid = str(uuid.uuid4())
     config_dict = {
@@ -330,50 +387,43 @@ def deploy_image(image_name, mode, config_options):
         "CREATOR": netrc.netrc().hosts["api.heroku.com"][0],
         "DALLINGER_UID": dallinger_uid,
     }
-    config_dict.update(config_options)
-    _validate_deploy_image_recruiter_options(config_dict)
+    config_dict.update(overrides)
     fill_dashboard_login(config_dict)
     dashboard_user = config_dict["dashboard_user"]
     dashboard_password = config_dict["dashboard_password"]
-    heroku_conn = Heroku3Client(session=requests.session())
+    session = requests.session()
+    heroku_conn = Heroku3Client(session=session)
     print(f"Creating Heroku app in {mode} mode")
     app_name = "dlgr-" + dallinger_uid.split("-")[0]
     app = heroku_conn.create_app(stack_id_or_name="container", name=app_name)
+    print(
+        f"Heroku app {app.name} created: https://dashboard.heroku.com/apps/{app.name}"
+    )
+
     app_hostname = app.domains()[0].hostname
     config_dict["HOST"] = app_hostname
-
-    print(f"Heroku app {app.name} created. Installing add-ons")
-
+    print("Installing add-ons")
     app.install_addon(f"heroku-postgresql:{config.get('database_size', 'standard-0')}")
-    # redistogo is significantly faster to start than heroku-redis
-    app.install_addon("redistogo:nano")
+    app.install_addon(f"heroku-redis:{config.get('redis_size')}")
     app.install_addon("papertrail")
-    print("Add-ons installed")
 
-    # Prepare the git repo to push to Heroku
-    tmp = tempfile.mkdtemp()
-    os.chdir(tmp)
-    Path("Dockerfile").write_text(f"FROM {image_name}")
-    Path("heroku.yml").write_text(HEROKU_YML)
-    git = GitClient()
-    git.init()
-    git.add("--all")
-    git.commit(f"Deploying image {image_name}")
+    print("Waiting for Postgres and Redis to be ready...")
+    _wait_for_image_addons(session, app.name)
 
-    # Launch the Heroku app.
-    print("Pushing code to Heroku...")
-    git.push(remote=app.git_url, branch="master:master")
+    # Set experiment config before the first release can start a web dyno.
+    app.update_config(
+        {key: str(value) for key, value in config_dict.items() if value is not None}
+    )
 
-    print("Waiting for all addons to be ready")
-    expected_vars = {"DATABASE_URL", "REDISTOGO_URL", "PAPERTRAIL_API_TOKEN"}
-    ready = False
-    while not ready:
-        time.sleep(2)
-        if expected_vars - set(app.config().to_dict()) == set():
-            ready = True
-
-    config_dict["REDIS_URL"] = app.config()["REDISTOGO_URL"]
-    app.update_config(config_dict)
+    with tempfile.TemporaryDirectory() as tmp, chdir(tmp):
+        Path("Dockerfile").write_text(f"FROM {image_name}\n", encoding="utf-8")
+        Path("heroku.yml").write_text(HEROKU_YML, encoding="utf-8")
+        git = GitClient()
+        git.init()
+        git.add("--all")
+        git.commit(f"Deploying image {image_name}")
+        print("Pushing code to Heroku...")
+        git.push(remote=app.git_url, branch="HEAD:master")
 
     print("Initializing database")
     app.run_command("dallinger-housekeeper initdb")
