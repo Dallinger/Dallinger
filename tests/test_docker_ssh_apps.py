@@ -240,6 +240,27 @@ def test_deploy_in_mode_validates_effective_mode_before_provisioning(
     ensure_root.assert_not_called()
 
 
+def test_deploy_reports_removed_mturk_recruiter_before_provisioning(
+    monkeypatch, active_config
+):
+    hosts = {"lab": {"host": "lab.example"}}
+    monkeypatch.setattr(docker_ssh_module, "CONFIGURED_HOSTS", hosts)
+    monkeypatch.setattr(docker_ssh_module, "get_configured_hosts", lambda: hosts)
+    monkeypatch.setattr(docker_ssh_module, "get_experiment_files", lambda path: [])
+    monkeypatch.setattr(docker_ssh_module, "get_config", lambda load: active_config)
+    ensure_root = mock.Mock()
+    monkeypatch.setattr(docker_ssh_module, "ensure_root_domain_ready", ensure_root)
+
+    result = CliRunner().invoke(
+        docker_ssh_module.deploy,
+        ["--server", "lab", "--allow-private-ip", "-c", "recruiter", "MTurkRecruiter"],
+    )
+
+    assert result.exit_code == 2
+    assert "Error: Amazon Mechanical Turk permanently closed" in result.output
+    ensure_root.assert_not_called()
+
+
 def test_cloudflare_error_prints_one_error_line(monkeypatch):
     from click.testing import CliRunner
 

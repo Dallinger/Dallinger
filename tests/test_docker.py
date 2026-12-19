@@ -193,7 +193,7 @@ def test_deploy_heroku_docker_pushes_without_reassembling(tmp_path, in_exp_confi
         mock.patch.object(
             docker_cli, "setup_experiment", return_value=("uid", str(tmp_path))
         ) as setup,
-        mock.patch.object(docker_cli, "run_pre_launch_checks"),
+        mock.patch.object(docker_cli, "run_pre_launch_checks") as pre_launch_checks,
         mock.patch.dict(sys.modules, {"dallinger.docker.tools": fake_tools}),
         mock.patch.object(
             docker_cli, "push_image", side_effect=StopAfterPush
@@ -207,6 +207,7 @@ def test_deploy_heroku_docker_pushes_without_reassembling(tmp_path, in_exp_confi
             )
 
     setup.assert_called_once()
+    pre_launch_checks.assert_called_once_with(config=config, mode="debug")
     fake_tools.build_image.assert_called_once_with(
         str(tmp_path),
         "registry/exp",

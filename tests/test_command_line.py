@@ -1395,6 +1395,23 @@ class TestHits:
             assert result.exit_code == 2
             assert "Prolific does not have a sandbox mode" in result.output
 
+    @pytest.mark.parametrize(
+        "args",
+        [
+            ["hits"],
+            ["hit-details", "--hit_id", "study-1"],
+            ["copy-qualifications", "--hit_id", "study-1"],
+        ],
+    )
+    def test_removed_mturk_recruiter_is_a_usage_error(self, args):
+        from dallinger.command_line import dallinger
+
+        result = CliRunner().invoke(dallinger, [*args, "--recruiter", "mturk"])
+
+        assert result.exit_code == 2
+        assert "Error: Amazon Mechanical Turk permanently closed" in result.output
+        assert "Please configure a supported recruiter" in result.output
+
     def test_hit_details_requires_hit_id(self):
         from dallinger.command_line import hit_details
 

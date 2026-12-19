@@ -43,6 +43,7 @@ from dallinger.command_line.utils import (
     Output,
     get_experiment_files,
     render_rich_table,
+    report_removed_recruiter_errors,
     run_pre_launch_checks,
 )
 from dallinger.config import ConfigSource, get_config
@@ -3182,6 +3183,7 @@ def deploy(**kwargs):  # pragma: no cover
     return _deploy_in_mode(mode="live", **kwargs)
 
 
+@report_removed_recruiter_errors
 def _deploy_in_mode(
     app_name,
     archive_path,

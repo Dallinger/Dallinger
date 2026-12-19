@@ -1534,6 +1534,17 @@ class TestDeploySandboxSharedSetupNoExternalCalls:
         dsss(log=mock.Mock())
         heroku_mock.bootstrap.assert_called_once()
 
+    def test_passes_mode_to_recruiter_validation(
+        self, dsss, active_config, heroku_mock
+    ):
+        from dallinger.recruiters import HotAirRecruiter
+
+        active_config.extend({"mode": "sandbox", "recruiter": "hotair"})
+        with mock.patch.object(HotAirRecruiter, "validate_config") as validate:
+            dsss(log=mock.Mock())
+
+        validate.assert_called_once_with(config=active_config, mode="sandbox")
+
     def test_missing_recruiter_fails_before_heroku_bootstrap(
         self, dsss, heroku_mock, active_config
     ):

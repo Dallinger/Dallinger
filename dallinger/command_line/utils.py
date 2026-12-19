@@ -554,6 +554,21 @@ def verify_id(ctx, param, app):
     return app
 
 
+def report_removed_recruiter_errors(func):
+    """Show a retired recruiter as a CLI usage error."""
+
+    @wraps(func)
+    def wrapper(*args, **kwargs):
+        from dallinger.recruiters import RemovedRecruiterError
+
+        try:
+            return func(*args, **kwargs)
+        except RemovedRecruiterError as exc:
+            raise click.UsageError(str(exc)) from exc
+
+    return wrapper
+
+
 def run_pre_launch_checks(**kwargs):
     from dallinger.recruiters import from_config
 

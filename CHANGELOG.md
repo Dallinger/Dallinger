@@ -29,8 +29,8 @@
 
 ### Fixed
 
-- Fixed `dallinger hits --app` with `ProlificRecruiter` failing with a
-  `TypeError` by adding `hit_filter` support to `ProlificService.get_hits`.
+- `dallinger hits` now lists Prolific studies across all pages. The `--app`
+  filter works across all pages as well.
 - Fixed `dallinger docker deploy-image --image` option binding (`image_name`).
 - `dallinger docker deploy-image` now provisions Heroku Key-Value Store
   instead of the discontinued RedisToGo add-on, waits with a timeout for
@@ -40,6 +40,7 @@
   URLs are rejected before contacting Heroku.
 - Invalid `MultiRecruiter` quotas are rejected instead of being silently
   dropped or truncated, including in `docker deploy-image -c recruiters`.
+  Do not put a trailing comma after the last quota.
 
 ### Changed
 
@@ -48,9 +49,12 @@
   `--hit_id` required on `hit-details` and `copy-qualifications`, and replaced
   assertions on `--sandbox` (with Prolific) and `--path` (non-`.json`) with
   Click usage/parameter errors.
+- The study and qualification commands and the Heroku and Docker SSH deploy
+  commands report retired MTurk recruiters as usage errors instead of tracebacks.
 - `dallinger monitor` no longer opens the MTurk requester management page.
 - Pre-launch recruiter checks now run inside `deploy_sandbox_shared_setup`
-  and `deploy_heroku_docker` (covering both CLI and programmatic deploys), and
+  and `deploy_heroku_docker` with the effective deployment mode, covering both
+  CLI and programmatic deploys.
   `dallinger docker-ssh` applies the deployment `mode` before running
   pre-launch checks.
 - Deprecated the MTurk-only configuration keys `us_only`, `approve_requirement`,

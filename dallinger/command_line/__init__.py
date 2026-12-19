@@ -28,6 +28,7 @@ from dallinger.command_line.utils import (
     header,
     log,
     render_rich_table,
+    report_removed_recruiter_errors,
     require_exp_directory,
     verify_id,
     verify_package,
@@ -235,6 +236,7 @@ def prelaunch_db_bootstrapper(zip_path, log):
     return bootstrap_db
 
 
+@report_removed_recruiter_errors
 def _deploy_in_mode(mode, verbose, app=None, archive=None):
     if app:
         verify_id(None, None, app)
@@ -391,6 +393,7 @@ def prolific_check(recruiter, sandbox):
     help="Look for studies/HITs in sandbox mode rather than live/production",
 )
 @click.option("--recruiter", default="prolific", help="Recruiter name")
+@report_removed_recruiter_errors
 def hits(app, sandbox, recruiter):
     """List all studies/HITs for the recruiter account or for a specific experiment id."""
     if app is not None:
@@ -409,6 +412,7 @@ def hits(app, sandbox, recruiter):
     help="Look for studies/HITs in sandbox mode rather than live/production",
 )
 @click.option("--recruiter", default="prolific", help="Recruiter name")
+@report_removed_recruiter_errors
 def hit_details(hit_id, sandbox, recruiter):
     """Print the details of a specific study/HIT for a recruiter."""
     prolific_check(recruiter, sandbox)
@@ -427,6 +431,7 @@ def hit_details(hit_id, sandbox, recruiter):
 )
 @click.option("--recruiter", default="prolific", help="Recruiter name")
 @click.option("--path", default=None, help="Filename/path for the qualification file")
+@report_removed_recruiter_errors
 def copy_qualifications(hit_id, sandbox, recruiter, path):
     """Copy qualifications from an existing study/HIT and save them to a JSON file."""
     prolific_check(recruiter, sandbox)

@@ -1629,15 +1629,19 @@ _MTURK_REMOVED_MESSAGE = (
 )
 
 
+class RemovedRecruiterError(NotImplementedError):
+    """A recruiter name refers to the retired MTurk integration."""
+
+
 def is_removed_recruiter(name):
     """Return True if ``name`` refers to a removed MTurk recruiter."""
     return isinstance(name, str) and name.lower() in _REMOVED_MTURK_RECRUITERS
 
 
 def _check_removed_recruiter(name):
-    """Raise NotImplementedError if ``name`` refers to a removed MTurk recruiter."""
+    """Raise RemovedRecruiterError if ``name`` refers to a removed MTurk recruiter."""
     if is_removed_recruiter(name):
-        raise NotImplementedError(_MTURK_REMOVED_MESSAGE)
+        raise RemovedRecruiterError(_MTURK_REMOVED_MESSAGE)
 
 
 def from_config(config) -> Recruiter:
@@ -1672,9 +1676,11 @@ def class_from_config(config):
     ------
     ValueError
         If no recruiter is configured outside debug mode.
-    NotImplementedError
+    RemovedRecruiterError
         If ``recruiter`` or ``debug_recruiter`` names a removed MTurk
-        recruiter, or if ``recruiter`` names an unknown recruiter.
+        recruiter.
+    NotImplementedError
+        If ``recruiter`` names an unknown recruiter outside debug mode.
     """
     debug_mode = config.get("mode") == "debug"
     name = config.get("recruiter", None)

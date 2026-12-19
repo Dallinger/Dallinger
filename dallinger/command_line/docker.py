@@ -24,6 +24,7 @@ from dallinger.command_line.utils import (
     get_experiment_files,
     header,
     log,
+    report_removed_recruiter_errors,
     require_exp_directory,
     run_pre_launch_checks,
     verify_id,
@@ -463,6 +464,7 @@ def deploy_image(image_name, mode, config_options):
     )
 
 
+@report_removed_recruiter_errors
 def _deploy_in_mode(mode, verbose, app=None):
     if app:
         verify_id(None, None, app)
@@ -503,7 +505,7 @@ def deploy_heroku_docker(log, verbose=True, app=None, exp_config=None):
         local_checks=False,
         experiment_files=get_experiment_files(),
     )
-    run_pre_launch_checks(config=config)
+    run_pre_launch_checks(config=config, mode=config.get("mode"))
     # Register the experiment using all configured registration services.
     if config.get("mode") == "live":
         log("Registering the experiment on configured services...")
