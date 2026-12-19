@@ -513,7 +513,7 @@ snowballstemmer==3.2.1
     # via sphinx
 sortedcontainers==2.4.0
     # via trio
-soupsieve==4.1.5
+soupsieve==4.1.6
     # via beautifulsoup4
 sphinx==9.0.4
     # via
