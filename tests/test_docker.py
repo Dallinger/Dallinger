@@ -262,6 +262,43 @@ def test_deploy_heroku_docker_reports_the_configured_dashboard_login(
     assert "Dashboard password: s3cret" in printed
 
 
+@pytest.mark.parametrize(
+    ("mode", "recruiter", "exc_type", "message"),
+    [
+        ("sandbox", "", ValueError, "No recruiter configured"),
+        ("live", "mturk", NotImplementedError, "September 30, 2026"),
+    ],
+)
+def test_deploy_heroku_docker_rejects_invalid_recruiter_before_building(
+    tmp_path, active_config, mode, recruiter, exc_type, message
+):
+    docker_cli = importlib.import_module("dallinger.command_line.docker")
+    active_config.extend(
+        {
+            "mode": mode,
+            "recruiter": recruiter,
+            "docker_image_base_name": "registry/exp",
+        }
+    )
+    fake_tools = mock.Mock()
+    with (
+        mock.patch.object(docker_cli, "get_config", return_value=active_config),
+        mock.patch.object(docker_cli, "get_experiment_files"),
+        mock.patch.object(
+            docker_cli, "setup_experiment", return_value=("uid", str(tmp_path))
+        ),
+        mock.patch.dict(sys.modules, {"dallinger.docker.tools": fake_tools}),
+        mock.patch.object(docker_cli, "push_image") as push_image,
+        mock.patch.object(docker_cli, "heroku") as heroku,
+    ):
+        with pytest.raises(exc_type, match=message):
+            docker_cli.deploy_heroku_docker(log=mock.Mock(), verbose=False)
+
+    fake_tools.build_image.assert_not_called()
+    push_image.assert_not_called()
+    heroku.log_in.assert_not_called()
+
+
 @pytest.fixture
 def docker_cli_without_base_name(tmp_path, monkeypatch):
     from dallinger.config import Configuration
