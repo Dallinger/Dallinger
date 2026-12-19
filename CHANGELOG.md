@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-### Migration Notes
+### Breaking Changes
 
 - Amazon Mechanical Turk permanently shut down on September 30, 2026. All MTurk
   recruitment integration has been removed from Dallinger. Outside debug mode,
