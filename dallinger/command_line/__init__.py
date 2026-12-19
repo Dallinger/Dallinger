@@ -29,7 +29,6 @@ from dallinger.command_line.utils import (
     log,
     render_rich_table,
     require_exp_directory,
-    run_pre_launch_checks,
     verify_id,
     verify_package,
 )
@@ -244,8 +243,6 @@ def _deploy_in_mode(mode, verbose, app=None, archive=None):
 
     config = get_config(load=True)
     config.extend({"mode": mode, "logfile": "-"})
-
-    run_pre_launch_checks(**locals())
 
     prelaunch = []
     if archive:

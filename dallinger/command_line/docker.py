@@ -473,8 +473,6 @@ def _deploy_in_mode(mode, verbose, app=None):
     config.extend({"mode": mode, "logfile": "-"})
     _heroku_image_base_name(config)
 
-    run_pre_launch_checks(**locals())
-
     return deploy_heroku_docker(log=log, verbose=verbose, app=app)
 
 

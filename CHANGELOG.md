@@ -49,9 +49,10 @@
   assertions on `--sandbox` (with Prolific) and `--path` (non-`.json`) with
   Click usage/parameter errors.
 - `dallinger monitor` no longer opens the MTurk requester management page.
-- Pre-launch recruiter checks now also run inside `deploy_sandbox_shared_setup`
-  and `deploy_heroku_docker`, and `dallinger docker-ssh` applies the deployment
-  `mode` before running pre-launch checks.
+- Pre-launch recruiter checks now run inside `deploy_sandbox_shared_setup`
+  and `deploy_heroku_docker` (covering both CLI and programmatic deploys), and
+  `dallinger docker-ssh` applies the deployment `mode` before running
+  pre-launch checks.
 - Deprecated the MTurk-only configuration keys `us_only`, `approve_requirement`,
   `lifetime`, `keywords`, `disable_when_duration_exceeded`, and `whimsical`
   (they now emit deprecation warnings and have no effect).
