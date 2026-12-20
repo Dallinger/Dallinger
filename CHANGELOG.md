@@ -2,6 +2,99 @@
 
 ## [Unreleased]
 
+### Breaking Changes
+
+- Amazon Mechanical Turk permanently shut down on September 30, 2026. All MTurk
+  recruitment integration has been removed from Dallinger. Outside debug mode,
+  experiments must now explicitly configure a supported `recruiter` (such as
+  `prolific`, `hotair`, or `bots`) instead of falling back to `MTurkRecruiter`;
+  pre-launch checks now reject missing recruiters before provisioning
+  infrastructure. Configuring an MTurk recruiter (`mturk`, `mturklarge`,
+  `MTurkRecruiter`, `MTurkLargeRecruiter`) or the removed
+  `mturk_qualification_blocklist` / `mturk_qualification_requirements` config
+  keys raises a clear error. `MultiRecruiter` rejects MTurk anywhere in the
+  `recruiters` list before starting or recording any recruitment.
+- Shared participant identifiers (`hit_id`, `assignment_id`, `worker_id`),
+  historical dataset loading/export, and shared recruiter infrastructure
+  (`RedisStore`, `dallinger hits`, `dallinger hit-details`,
+  `dallinger copy-qualifications`) are preserved. Note that accessing
+  `Participant.recruiter` on imported historical rows with `recruiter_id="mturk"`
+  now raises `NotImplementedError`.
+
+### Added
+
+- Added `dallinger.recruiters.is_removed_recruiter` to identify retired MTurk
+  recruiter names; background status and duration checks now skip historical
+  MTurk participant rows with a warning instead of aborting active recruiters.
+
+### Fixed
+
+- `dallinger hits` now lists Prolific studies across all pages. The `--app`
+  filter works across all pages as well.
+- Fixed `dallinger docker deploy-image --image` option binding (`image_name`).
+- `dallinger docker deploy-image` defaults to sandbox mode and requires `--live`
+  for live deployments. It rejects `-c mode` and simultaneous `--sandbox` and
+  `--live` flags before contacting Heroku, so the reported mode matches the deployment.
+- `dallinger docker deploy-image` now provisions Heroku Key-Value Store
+  instead of the discontinued RedisToGo add-on, waits with a timeout for
+  the add-ons' connection URLs, and no longer requires a local Docker
+  daemon. Blank recruiter names, retired MTurk recruiters, removed MTurk
+  qualification overrides, and overrides of Heroku-managed connection
+  URLs are rejected before contacting Heroku.
+- Invalid `MultiRecruiter` quotas are rejected instead of being silently
+  dropped or truncated, including in `docker deploy-image -c recruiters`.
+  Do not put a trailing comma after the last quota.
+
+### Changed
+
+- Changed the default `--recruiter` on `dallinger hits`, `dallinger hit-details`,
+  and `dallinger copy-qualifications` from `mturk` to `prolific`, made
+  `--hit_id` required on `hit-details` and `copy-qualifications`, and replaced
+  assertions on `--sandbox` (with Prolific) and `--path` (non-`.json`) with
+  Click usage/parameter errors.
+- The study and qualification commands and the Heroku and Docker SSH deploy
+  commands report retired MTurk recruiters as usage errors instead of tracebacks.
+- `dallinger monitor` no longer opens the MTurk requester management page.
+- Pre-launch recruiter checks now run inside `deploy_sandbox_shared_setup`
+  and `deploy_heroku_docker` with the effective deployment mode, covering both
+  CLI and programmatic deploys.
+  `dallinger docker-ssh` applies the deployment `mode` before running
+  pre-launch checks.
+- Deprecated the MTurk-only configuration keys `us_only`, `approve_requirement`,
+  `lifetime`, `keywords`, `disable_when_duration_exceeded`, and `whimsical`
+  (they now emit deprecation warnings and have no effect).
+- Updated bundled demo `config.txt` files to specify `recruiter = hotair` under
+  `[Recruiter]` and omit deprecated MTurk-only keys.
+
+### Removed
+
+- Removed `dallinger.mturk`, `MTurkRecruiter`, `MTurkLargeRecruiter`,
+  `MTurkRecruiterException`, `MTurkHITMessages`, `WhimsicalMTurkHITMessages`,
+  `RedisTally`, `Recruiter.compensate_worker`, and the MTurk dashboard
+  tab/route (`/dashboard/mturk`) and templates (`dashboard_mturk.html`,
+  `exit_recruiter_mturk.html`).
+- Removed MTurk-only CLI commands (`dallinger qualify`, `dallinger revoke`,
+  `dallinger expire`, `dallinger extend-mturk-hit`), the dead
+  `dallinger compensate` command and database dashboard compensate button
+  (`compensate-command.js`), and the `--expire-hit` / `--sandbox` options on
+  `dallinger destroy`.
+- Removed the `mturk_qualification_blocklist` (alias `qualification_blacklist`)
+  and `mturk_qualification_requirements` configuration keys.
+- Removed unused MTurk `ExperimentError` codes
+  (`hit_assign_worker_id_not_set_in_mturk` and `already_started_exp_mturk`).
+- Removed the unused direct dependencies `timeago` and `tzlocal` from
+  `pyproject.toml`.
+- Removed the `mturk` and `mturkworker` pytest markers, `--mturkfull`,
+  `tests/config.py.in`, and MTurk CI/tox jobs.
+### Fixed
+
+- The `docker-ssh` smoke tests now publish HTTP and HTTPS only on `127.0.0.1`
+  to avoid port conflicts with the GitHub Actions runner proxy.
+- The real-time runner restart test no longer assumes that both runners
+  receive sessions when work is redistributed.
+
+## [v13.2.0](https://github.com/dallinger/dallinger/tree/v13.2.0) (2026-12-15)
+
 ### Migration Notes
 
 - Docker Compose healthchecks now use `start_interval`, which requires Docker
@@ -126,6 +219,10 @@
 
 ### Updated
 
+- Updated JavaScript development dependencies, including `webpack` 5.113.0
+  and `webpack-cli` 7.3.3. Contributors building the documentation or running
+  JavaScript tests now need Node.js 24 or later and npm 11 or later. Run
+  `nvm install` from the repository root to match CI, then run `npm ci`.
 - Updated Python dependencies.
 
 ## [v13.1.0](https://github.com/dallinger/dallinger/tree/v13.1.0) (2026-11-13)

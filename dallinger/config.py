@@ -160,8 +160,6 @@ default_keys = (
     ("loglevel", int, []),
     ("loglevel_worker", int, []),
     ("mode", str, []),
-    ("mturk_qualification_blocklist", str, ["qualification_blacklist"]),
-    ("mturk_qualification_requirements", str, [], False, [is_valid_json]),
     ("num_dynos_web", int, []),
     ("num_dynos_worker", int, []),
     ("organization_name", str, []),
@@ -323,6 +321,8 @@ class Configuration:
                         f"'{name}' is ignored because '{key}' is also set."
                     )
                     continue
+            if name in _REMOVED_MTURK_KEYS or key in _REMOVED_MTURK_KEYS:
+                raise_invalid_key_error(name if name in _REMOVED_MTURK_KEYS else key)
             if key not in self.types:
                 # This key hasn't been registered, we ignore it
                 if strict:
@@ -742,6 +742,15 @@ def experiment_available():
     return experiment_directory() is not None
 
 
+_REMOVED_MTURK_KEYS = frozenset(
+    {
+        "mturk_qualification_blocklist",
+        "qualification_blacklist",
+        "mturk_qualification_requirements",
+    }
+)
+
+
 def raise_invalid_key_error(key):
     error_text = "{} is not a valid configuration key".format(key)
     if key == "prolific_reward_cents":
@@ -751,6 +760,11 @@ def raise_invalid_key_error(key):
             + "Note that base_payment is written in terms of the base unit for the currency, "
             + "not in cents. So, if your prolific_reward_cents was originally set to 50, "
             + "then you should set your base_payment to 0.5."
+        )
+    elif key in _REMOVED_MTURK_KEYS:
+        error_text = (
+            f"The '{key}' config variable has been removed because Amazon "
+            "Mechanical Turk permanently closed on September 30, 2026."
         )
     raise KeyError(error_text)
 
@@ -777,5 +791,29 @@ DEPRECATED_KEYS = {
         "The 'lock_table_when_creating_participant' config variable is deprecated "
         "and has no effect. Participant signup now always uses a PostgreSQL "
         "transaction-level advisory lock."
+    ),
+    "us_only": (
+        "The 'us_only' config variable is deprecated and has no effect now that "
+        "Amazon Mechanical Turk support has been removed."
+    ),
+    "approve_requirement": (
+        "The 'approve_requirement' config variable is deprecated and has no "
+        "effect now that Amazon Mechanical Turk support has been removed."
+    ),
+    "lifetime": (
+        "The 'lifetime' config variable is deprecated and has no effect now that "
+        "Amazon Mechanical Turk support has been removed."
+    ),
+    "keywords": (
+        "The 'keywords' config variable is deprecated and has no effect now that "
+        "Amazon Mechanical Turk support has been removed."
+    ),
+    "disable_when_duration_exceeded": (
+        "The 'disable_when_duration_exceeded' config variable is deprecated and "
+        "has no effect now that Amazon Mechanical Turk support has been removed."
+    ),
+    "whimsical": (
+        "The 'whimsical' config variable is deprecated and has no effect now that "
+        "Amazon Mechanical Turk support has been removed."
     ),
 }

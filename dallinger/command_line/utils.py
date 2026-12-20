@@ -507,7 +507,6 @@ def verify_no_conflicts(verbose=True):
     reserved_files = [
         os.path.join("templates", "error.html"),
         os.path.join("templates", "error-complete.html"),
-        os.path.join("templates", "exit_recruiter_mturk.html"),
         os.path.join("templates", "launch.html"),
         os.path.join("static", "css", "dallinger.css"),
         os.path.join("static", "scripts", "dallinger2.js"),
@@ -555,12 +554,27 @@ def verify_id(ctx, param, app):
     return app
 
 
-def run_pre_launch_checks(**kwargs):
-    from dallinger.recruiters import by_name
+def report_removed_recruiter_errors(func):
+    """Show a retired recruiter as a CLI usage error."""
 
-    recruiter_name = kwargs["config"].get("recruiter", None)
-    if recruiter_name is not None:
-        by_name(recruiter_name).validate_config(**kwargs)
+    @wraps(func)
+    def wrapper(*args, **kwargs):
+        from dallinger.recruiters import RemovedRecruiterError
+
+        try:
+            return func(*args, **kwargs)
+        except RemovedRecruiterError as exc:
+            raise click.UsageError(str(exc)) from exc
+
+    return wrapper
+
+
+def run_pre_launch_checks(**kwargs):
+    from dallinger.recruiters import from_config
+
+    recruiter = from_config(kwargs["config"])
+    if recruiter is not None:
+        recruiter.validate_config(**kwargs)
 
 
 # Ported from PsyNet

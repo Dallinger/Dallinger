@@ -19,8 +19,8 @@ so the app computes its public base URL and recruitment links as if the
 request had come from outside. ``/launch`` requires the dashboard
 credentials, which the container's shell reads from its environment.
 
-``/launch`` is not idempotent: it can open recruitment on MTurk or Prolific
-and then fail in a later step, and a gateway error can follow a request the
+``/launch`` is not idempotent: it can open recruitment on Prolific or another
+recruiter and then fail in a later step, and a gateway error can follow a request the
 app already accepted. So the launch is sent again only when curl could not
 deliver it at all (the ``web`` container or front door was not up yet). Any
 HTTP response, a curl timeout, or any other curl failure ends the launch:
