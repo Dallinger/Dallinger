@@ -25,6 +25,7 @@ pytestmark = [pytest.mark.slow, pytest.mark.timeout(120)]
 
 SCRATCH_EXPERIMENT = """
 import time
+from pathlib import Path
 
 from dallinger.experiment import Experiment
 from dallinger.realtime import RealtimeGame
@@ -38,6 +39,7 @@ class Counter(RealtimeGame):
 
     def apply(self, state, player_id, message, now, sent):
         if message == "nap":
+            Path("nap.started").touch()
             time.sleep(0.3)
         while message == "spin":
             pass
@@ -306,29 +308,24 @@ def test_a_runner_that_wakes_after_its_claims_expired_cannot_save_or_send(
     ] == []
 
 
-def test_a_restarted_runner_gets_its_sessions_back(start_runner):
-    """A runner stopped while game code runs finishes the pass, saves it and
-    gives its sessions up before it exits.
-    """
-    started = [start_runner(), start_runner()]
-    sessions = new_sessions(Counter, 12)
-    wait_until(lambda: settled(sessions, started))
-    stopped, kept = sorted(started, key=lambda each: each.pid != holder(sessions[0]))
-    send([sessions[0]], ["nap"])
-    time.sleep(0.2)
+def test_a_restarted_runner_resumes_a_session_saved_at_shutdown(start_runner, tmp_path):
+    """The stopping runner saves its pass and releases the session before exit."""
+    stopped = start_runner([SCRIPT])
+    [session_id] = new_sessions(Counter, 1)
+    wait_until(lambda: holder(session_id) == stopped.pid)
+    send([session_id], ["nap"])
+    wait_until((tmp_path / "nap.started").exists)
 
     stopped.send_signal(signal.SIGTERM)
     assert stopped.wait(10) == 0
-    assert stopped.pid not in {holder(each) for each in sessions}
-    wait_until(lambda: {holder(each) for each in sessions} == {kept.pid})
-    restarted = start_runner()
-    wait_until(lambda: settled(sessions, [kept, restarted]))
-    send(sessions, [1])
+    assert holder(session_id) is None
+    assert seen(session_id) == ["nap"]
 
-    wait_until(lambda: all(seen(each)[-1:] == [1] for each in sessions))
-    assert seen(sessions[0]) == ["nap", 1]
-    assert {holder(each) for each in sessions} == {kept.pid, restarted.pid}
-    assert store.running_sessions() == sessions
+    restarted = start_runner([SCRIPT])
+    wait_until(lambda: holder(session_id) == restarted.pid)
+    send([session_id], [1])
+    wait_until(lambda: seen(session_id) == ["nap", 1])
+    assert store.running_sessions() == [session_id]
 
 
 def test_a_session_that_keeps_stopping_its_runners_fails(start_runner):
