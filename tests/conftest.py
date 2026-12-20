@@ -1,11 +1,9 @@
 import json
 import os
 import sys
-from datetime import datetime
 from unittest import mock
 
 import pytest
-from tzlocal import get_localzone
 
 pytest_plugins = ["pytest_dallinger", "dallinger.pytest_docker_ssh"]
 
@@ -50,12 +48,6 @@ def check_runbot(request):
 def check_griduniverse(request):
     if not request.config.getvalue("griduniverse"):
         pytest.skip("--griduniverse was not specified")
-
-
-@pytest.fixture(scope="module")
-def check_mturkfull(request):
-    if not request.config.getvalue("mturkfull"):
-        pytest.skip("--mturkfull was not specified")
 
 
 @pytest.fixture(scope="module")
@@ -173,31 +165,6 @@ def prolific_creds():
 
 
 @pytest.fixture
-def fake_parsed_hit():
-    """Format returned by dallinger.mturk.MTurkService"""
-    tz = get_localzone()
-    return {
-        "annotation": "test-experiment-id",
-        "assignments_available": 2,
-        "assignments_completed": 0,
-        "assignments_pending": 0,
-        "created": datetime.now().replace(tzinfo=tz),
-        "description": "Recall a list of words.",
-        "expiration": datetime.now().replace(tzinfo=tz),
-        "id": "fake-hit-id",
-        "keywords": ["Memory", "wordlist"],
-        "max_assignments": 2,
-        "qualification_type_ids": ["QUAL_ID_1", "QUAL_ID_2"],
-        "review_status": "NotReviewed",
-        "reward": 2.00,
-        "status": "Reviewable",
-        "title": "Fake HIT Title",
-        "type_id": "fake type id",
-        "worker_url": "http://the-hit-url",
-    }
-
-
-@pytest.fixture
 def fake_parsed_prolific_study():
     """Format returned by dallinger.prolific.ProlificService"""
     return {
@@ -280,12 +247,6 @@ def pytest_addoption(parser):
         "--manual",
         action="store_true",
         help="Run manual interactive tests during test run",
-    )
-    parser.addoption(
-        "--mturkfull",
-        action="store_true",
-        default=False,
-        help="Run comprehensive MTurk integration tests during test run",
     )
     parser.addoption(
         "--prolific",

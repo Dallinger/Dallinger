@@ -341,6 +341,10 @@ def deploy_sandbox_shared_setup(
         experiment_files=experiment_files,
     )
 
+    from dallinger.command_line.utils import run_pre_launch_checks
+
+    run_pre_launch_checks(config=config, mode=config.get("mode"))
+
     # Register the experiment using all configured registration services.
     if config.get("mode") == "live":
         log("Registering the experiment on configured services...")
@@ -393,7 +397,6 @@ def deploy_sandbox_shared_setup(
         "auto_recruit": config["auto_recruit"],
         "smtp_username": config["smtp_username"],
         "smtp_password": config["smtp_password"],
-        "whimsical": config["whimsical"],
         "FLASK_SECRET_KEY": codecs.encode(os.urandom(16), "hex").decode("ascii"),
         "dashboard_user": config["dashboard_user"],
         "dashboard_password": config["dashboard_password"],

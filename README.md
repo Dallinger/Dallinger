@@ -12,7 +12,7 @@ Laboratory automation for the behavioral and social sciences.
 Features
 --------
 - Performs laboratory automation for the behavioral and social sciences
-- Coordinates participant recruitment using Mechanical Turk
+- Coordinates participant recruitment using platforms such as Prolific
 
 Install
 -------

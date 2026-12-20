@@ -19,8 +19,8 @@ To run the experiment in debug mode using bots, use the `--bot` flag::
 
 This overrides the `recruiter` configuration key to use the
 :py:class:`~dallinger.recruiters.BotRecruiter`.
-Instead of printing the URL for a participant or recruiting participants
-using Mechanical Turk, the bot recruiter will start running bots.
+Instead of printing the URL for a participant or recruiting human participants,
+the bot recruiter will start running bots.
 
 You may also set the configuration value ``recruiter='bots'`` in local or global
 configurations, as an environment variable or as a keyword argument to

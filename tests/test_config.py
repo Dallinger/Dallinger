@@ -800,3 +800,23 @@ class TestConfigurationIntegrationTests:
             assert not experiment_available()
         finally:
             os.chdir(original_cwd)
+
+    @pytest.mark.parametrize(
+        "key",
+        [
+            "mturk_qualification_blocklist",
+            "qualification_blacklist",
+            "mturk_qualification_requirements",
+        ],
+    )
+    def test_removed_mturk_config_keys_raise_clear_error(
+        self, active_config, tmp_path, key
+    ):
+        with pytest.raises(KeyError, match="September 30, 2026"):
+            active_config.extend({key: "value"}, strict=True)
+        with pytest.raises(KeyError, match="September 30, 2026"):
+            active_config.extend({key: "value"}, strict=False)
+        cfg_file = tmp_path / "config.txt"
+        cfg_file.write_text(f"[Recruiter]\n{key} = value\n")
+        with pytest.raises(KeyError, match="September 30, 2026"):
+            active_config.load_from_file(str(cfg_file), strict=True)

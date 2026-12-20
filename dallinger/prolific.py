@@ -138,8 +138,6 @@ class ProlificService:
 
         See: https://docs.prolific.com/api-reference/submissions
 
-        This is roughly equivalent to an Assignment on MTurk.
-
         By default the result is translated to Dallinger assignment fields
         and a miss is a recruitment error. Pass ``translate=False`` to return
         the Prolific payload (including ``bonus_payments``) or ``None`` on a
@@ -445,10 +443,10 @@ class ProlificService:
             logger.info(self._unpublished_study_log_message.format(study_id=study_id))
             return draft
 
-    def get_hits(self):
+    def get_hits(self, hit_filter=None):
         """Get a list of all HITs in the account."""
-        response = self._req(method="GET", endpoint="/studies/")
-        return [
+        studies = self._get_all_pages(endpoint="/studies/")
+        hits = [
             {
                 "id": hit["id"],
                 "title": hit["name"],
@@ -458,8 +456,11 @@ class ProlificService:
                 "expiration": "",  # Not available in Prolific in list view
                 "description": "",  # Not available in Prolific in list view
             }
-            for hit in response["results"]
+            for hit in studies
         ]
+        if hit_filter is not None:
+            hits = [hit for hit in hits if hit_filter(hit)]
+        return hits
 
     def get_study(self, study_id: str) -> dict:
         """Fetch details of an existing Study"""

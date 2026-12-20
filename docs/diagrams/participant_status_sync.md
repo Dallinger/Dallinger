@@ -3,14 +3,8 @@
 Different recruitment systems offer different levels of support for receiving
 status updates about participants.
 
-Amazon MTurk is most helpful here, because the platform sends SNS notifications
-about participants who return or abandon HITs **before** they recruit
-replacements, so the experiment can update state (failing nodes of abandoned
-participants and freeing network positions, for example) before new participants
-arrive.
-
-Prolific, on the other hand, sends replacement participants immediately with no
-notifications (there is a currently a notification system in beta status). We
+Prolific sends replacement participants immediately with no
+notifications (there is currently a notification system in beta status). We
 work around this by periodically polling the recruitment services for status
 updates when necessary.
 

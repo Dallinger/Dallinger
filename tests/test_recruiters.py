@@ -7,10 +7,7 @@ from unittest import mock
 import pytest
 
 from dallinger.experiment import Experiment
-from dallinger.models import Participant
-from dallinger.mturk import MTurkQualificationRequirements, MTurkQuestions
 from dallinger.prolific import ProlificScreenOutDenied
-from dallinger.recruiters import MTurkRecruiterException
 
 
 class TestModuleFunctions:
@@ -57,9 +54,9 @@ class TestModuleFunctions:
     def test_debug_mode_does_not_construct_the_replaced_recruiter(
         self, mod, stub_config
     ):
-        stub_config.extend({"recruiter": "mturk"})
+        stub_config.extend({"recruiter": "SimulatedRecruiter"})
         with mock.patch.object(
-            mod.MTurkRecruiter, "__init__", side_effect=AssertionError("built")
+            mod.SimulatedRecruiter, "__init__", side_effect=AssertionError("built")
         ):
             assert isinstance(mod.from_config(stub_config), mod.HotAirRecruiter)
 
@@ -78,10 +75,52 @@ class TestModuleFunctions:
         r = mod.from_config(stub_config)
         assert isinstance(r, mod.BotRecruiter)
 
-    def test_default_is_mturk_recruiter_if_not_debug(self, mod, active_config):
+    def test_missing_recruiter_raises_if_not_debug(self, mod, active_config):
         active_config.extend({"mode": "sandbox"})
-        r = mod.from_config(active_config)
-        assert isinstance(r, mod.MTurkRecruiter)
+        with pytest.raises(ValueError, match="No recruiter configured"):
+            mod.from_config(active_config)
+
+    @pytest.mark.parametrize(
+        "name", ["mturk", "mturklarge", "MTurkRecruiter", "MTurkLargeRecruiter"]
+    )
+    def test_removed_mturk_recruiter_raises_clear_error(self, mod, stub_config, name):
+        stub_config.extend({"mode": "sandbox", "recruiter": name})
+        with pytest.raises(NotImplementedError, match="September 30, 2026"):
+            mod.from_config(stub_config)
+        with pytest.raises(NotImplementedError, match="September 30, 2026"):
+            mod.by_name(name)
+
+    def test_removed_mturk_recruiter_raises_in_debug_mode(self, mod, stub_config):
+        stub_config.extend({"mode": "debug", "recruiter": "mturk"})
+        with pytest.raises(NotImplementedError, match="September 30, 2026"):
+            mod.from_config(stub_config)
+
+    def test_removed_mturk_debug_recruiter_raises(self, mod, stub_config):
+        stub_config.extend({"mode": "debug", "debug_recruiter": "mturk"})
+        with pytest.raises(NotImplementedError, match="September 30, 2026"):
+            mod.from_config(stub_config)
+
+    @pytest.mark.parametrize(
+        ("mode", "spec"),
+        [
+            ("debug", "sim: 1, mturk: 1"),
+            ("sandbox", "sim: 1, mturk : 1"),
+            ("live", "sim: 1, mturk: 1"),
+        ],
+    )
+    def test_multirecruiter_rejects_later_mturk_quota_on_creation(
+        self, mod, active_config, mode, spec
+    ):
+        active_config.extend({"mode": mode, "recruiter": "multi", "recruiters": spec})
+        with pytest.raises(NotImplementedError, match="September 30, 2026"):
+            mod.from_config(active_config)
+
+    def test_multirecruiter_rejects_invalid_quota_on_creation(self, mod, active_config):
+        active_config.extend(
+            {"recruiter": "multi", "recruiters": "bots: 1, hotair: 1.5"}
+        )
+        with pytest.raises(ValueError, match="Invalid recruiter quota"):
+            mod.from_config(active_config)
 
     def test_replay_setting_dictates_recruiter(self, mod, active_config):
         active_config.extend(
@@ -124,10 +163,6 @@ class TestRecruiter:
     def test_close_recruitment(self, recruiter):
         with pytest.raises(NotImplementedError):
             recruiter.close_recruitment()
-
-    def test_compensate_worker(self, recruiter):
-        with pytest.raises(NotImplementedError):
-            recruiter.compensate_worker()
 
     def test_reward_bonus(self, recruiter):
         with pytest.raises(NotImplementedError):
@@ -1007,61 +1042,6 @@ class TestProlificRecruiter:
         assert participant.status != "screened_out"
 
 
-class TestMTurkRecruiterMessages:
-    @pytest.fixture
-    def summary(self, a, stub_config):
-        from datetime import timedelta
-
-        from dallinger.recruiters import ParticipationTime
-
-        p = a.participant()
-        one_min_over = 60 * stub_config.get("duration") + 1
-        return ParticipationTime(
-            participant=p,
-            reference_time=p.creation_time + timedelta(minutes=one_min_over),
-            config=stub_config,
-        )
-
-    @pytest.fixture
-    def whimsical(self, summary, stub_config):
-        from dallinger.recruiters import WhimsicalMTurkHITMessages
-
-        return WhimsicalMTurkHITMessages(summary)
-
-    @pytest.fixture
-    def nonwhimsical(self, summary, stub_config):
-        from dallinger.recruiters import MTurkHITMessages
-
-        return MTurkHITMessages(summary)
-
-    def test_resubmitted_msg_whimsical(self, whimsical):
-        data = whimsical.resubmitted_msg()
-        body = data["body"].replace("\n", " ")
-        assert data["subject"] == "A matter of minor concern."
-        assert "a full 1 minutes over" in body
-
-    def test_resubmitted_msg_nonwhimsical(self, nonwhimsical):
-        data = nonwhimsical.resubmitted_msg()
-        body = data["body"].replace("\n", " ")
-        assert data["subject"] == "Dallinger automated email - minor error."
-        assert "Dallinger has auto-corrected the problem" in body
-
-    def test_hit_cancelled_msg_whimsical(self, whimsical):
-        data = whimsical.hit_cancelled_msg()
-        body = data["body"].replace("\n", " ")
-        assert data["subject"] == "Most troubling news."
-        assert "a full 1 minutes over" in body
-
-    def test_hit_cancelled_msg_nonwhimsical(self, nonwhimsical):
-        data = nonwhimsical.hit_cancelled_msg()
-        body = data["body"].replace("\n", " ")
-        assert data["subject"] == "Dallinger automated email - major error."
-        assert "Dallinger has paused the experiment" in body
-
-
-SNS_ROUTE_PATH = "/mturk-sns-listener"
-
-
 class TestRedisStore:
     @pytest.fixture
     def redis_store(self):
@@ -1089,35 +1069,6 @@ def queue():
 
 
 @pytest.fixture
-def requests():
-    with mock.patch("dallinger.recruiters.requests", autospec=True) as mock_requests:
-        yield mock_requests
-
-
-@pytest.fixture
-def mturkservice(active_config, fake_parsed_hit):
-    from dallinger.mturk import MTurkService
-
-    mturk = mock.create_autospec(
-        MTurkService,
-        aws_key=active_config.get("aws_access_key_id"),
-        aws_secret=active_config.get("aws_secret_access_key"),
-        region_name=active_config.get("aws_region"),
-        is_sandbox=active_config.get("mode") != "live",
-    )
-
-    def create_qual(name, description):
-        return {"id": "QualificationType id", "name": name, "description": description}
-
-    mturk.check_credentials.return_value = True
-    mturk.create_hit.return_value = fake_parsed_hit
-    mturk.create_qualification_type.side_effect = create_qual
-    mturk.get_hits.return_value = iter([])
-
-    return mturk
-
-
-@pytest.fixture
 def hit_id_store():
     # We don't want to depend on redis in tests.
     # This class replicates the interface or our RedisStore for tests.
@@ -1135,641 +1086,6 @@ def hit_id_store():
             self._store = {}
 
     return PrimitiveHITIDStore()
-
-
-@pytest.mark.usefixtures("active_config", "requests", "queue")
-class TestMTurkRecruiter:
-    @pytest.fixture
-    def recruiter(
-        self, active_config, notifies_admin, mailer, mturkservice, hit_id_store
-    ):
-        from dallinger.recruiters import MTurkRecruiter
-
-        with mock.patch.multiple(
-            "dallinger.recruiters", os=mock.DEFAULT, get_base_url=mock.DEFAULT
-        ) as mocks:
-            mocks["get_base_url"].return_value = "http://fake-domain"
-            mocks["os"].getenv.return_value = "fake-host-domain"
-            active_config.extend({"mode": "sandbox"})
-            active_config.extend({"publish_experiment": True})
-            r = MTurkRecruiter(store=hit_id_store)
-            r.notifies_admin = notifies_admin
-            r.mailer = mailer
-            r.mturkservice = mturkservice
-
-            return r
-
-    def test_config_passed_to_constructor_sandbox(self, recruiter):
-        assert recruiter.config.get("title") == "fake experiment title"
-
-    def test_external_submission_url_sandbox(self, recruiter):
-        assert "workersandbox.mturk.com" in recruiter.external_submission_url
-
-    def test_external_submission_url_live(self, recruiter):
-        recruiter.config.set("mode", "live")
-        assert "www.mturk.com" in recruiter.external_submission_url
-
-    def test_open_recruitment_returns_one_item_recruitments_list(self, recruiter):
-        result = recruiter.open_recruitment(n=2)
-        assert len(result["items"]) == 1
-
-    def test_open_recruitment_describes_how_it_works(self, recruiter):
-        result = recruiter.open_recruitment()
-        assert "HIT now published to Amazon Mechanical Turk" in result["message"]
-
-    def test_open_recruitment_returns_urls(self, recruiter):
-        url = recruiter.open_recruitment(n=1)["items"][0]
-        assert url == "http://the-hit-url"
-
-    def test_open_recruitment_raises_if_no_external_hit_domain_configured(
-        self, recruiter
-    ):
-        recruiter.hit_domain = None
-        with pytest.raises(MTurkRecruiterException):
-            recruiter.open_recruitment(n=1)
-
-    def test_open_recruitment_check_creds_before_calling_create_hit(self, recruiter):
-        recruiter.open_recruitment(n=1)
-        recruiter.mturkservice.check_credentials.assert_called_once()
-
-    def test_open_recruitment_single_recruitee_builds_hit(self, recruiter):
-        recruiter.open_recruitment(n=1)
-        recruiter.mturkservice.create_hit.assert_called_once_with(
-            question=MTurkQuestions.external(
-                ad_url="http://fake-domain/ad?recruiter=mturk"
-            ),
-            description="fake HIT description",
-            duration_hours=1.0,
-            experiment_id="TEST_EXPERIMENT_UID",
-            keywords=["kw1", "kw2", "kw3"],
-            lifetime_days=1,
-            max_assignments=1,
-            notification_url="http://fake-domain{}".format(SNS_ROUTE_PATH),
-            reward=0.01,
-            title="fake experiment title (dlgr-TEST_EXPERIMENT_UI)",
-            annotation="TEST_EXPERIMENT_UID",
-            qualifications=[
-                MTurkQualificationRequirements.min_approval(95),
-                MTurkQualificationRequirements.restrict_to_countries(["US"]),
-            ],
-        )
-
-    def test_open_recruitment_creates_no_qualifications_if_so_configured(
-        self, recruiter
-    ):
-        recruiter.config.set("group_name", "some group name")
-        recruiter.config.set("assign_qualifications", False)
-        recruiter.open_recruitment(n=1)
-        recruiter.mturkservice.create_qualification_type.assert_not_called()
-
-    def test_open_recruitment_when_qualification_already_exists(self, recruiter):
-        from dallinger.mturk import DuplicateQualificationNameError
-
-        mturk = recruiter.mturkservice
-        mturk.create_qualification_type.side_effect = DuplicateQualificationNameError
-
-        recruiter.open_recruitment(n=1)
-        recruiter.mturkservice.create_hit.assert_called_once()
-
-    def test_open_recruitment_with_blocklist(self, recruiter):
-        recruiter.config.set("mturk_qualification_blocklist", "foo, bar")
-        # Our fake response will always return the same QualificationType ID
-        recruiter.mturkservice.get_qualification_type_by_name.return_value = {
-            "id": "fake id"
-        }
-        recruiter.open_recruitment(n=1)
-        recruiter.mturkservice.create_hit.assert_called_once_with(
-            question=MTurkQuestions.external(
-                ad_url="http://fake-domain/ad?recruiter=mturk"
-            ),
-            description="fake HIT description",
-            duration_hours=1.0,
-            experiment_id="TEST_EXPERIMENT_UID",
-            lifetime_days=1,
-            keywords=["kw1", "kw2", "kw3"],
-            max_assignments=1,
-            notification_url="http://fake-domain{}".format(SNS_ROUTE_PATH),
-            reward=0.01,
-            title="fake experiment title (dlgr-TEST_EXPERIMENT_UI)",
-            annotation="TEST_EXPERIMENT_UID",
-            qualifications=[
-                MTurkQualificationRequirements.min_approval(95),
-                MTurkQualificationRequirements.restrict_to_countries(["US"]),
-                MTurkQualificationRequirements.must_not_have("fake id"),
-                MTurkQualificationRequirements.must_not_have("fake id"),
-            ],
-        )
-
-    def test_open_recruitment_with_explicit_qualifications(self, recruiter):
-        recruiter.config.set(
-            "mturk_qualification_requirements",
-            """
-            [
-                {
-                    "QualificationTypeId":"789RVWYBAZW00EXAMPLE",
-                    "Comparator":"In",
-                    "IntegerValues":[10, 20, 30]
-                }
-            ]
-            """,
-        )
-        recruiter.open_recruitment(n=1)
-        recruiter.mturkservice.create_hit.assert_called_once_with(
-            question=MTurkQuestions.external(
-                ad_url="http://fake-domain/ad?recruiter=mturk"
-            ),
-            description="fake HIT description",
-            duration_hours=1.0,
-            experiment_id="TEST_EXPERIMENT_UID",
-            lifetime_days=1,
-            keywords=["kw1", "kw2", "kw3"],
-            max_assignments=1,
-            notification_url="http://fake-domain{}".format(SNS_ROUTE_PATH),
-            reward=0.01,
-            title="fake experiment title (dlgr-TEST_EXPERIMENT_UI)",
-            annotation="TEST_EXPERIMENT_UID",
-            qualifications=[
-                MTurkQualificationRequirements.min_approval(95),
-                MTurkQualificationRequirements.restrict_to_countries(["US"]),
-                {
-                    "QualificationTypeId": "789RVWYBAZW00EXAMPLE",
-                    "Comparator": "In",
-                    "IntegerValues": [10, 20, 30],
-                },
-            ],
-        )
-
-    def test_open_recruitment_raises_error_if_hit_already_in_progress(
-        self, fake_parsed_hit, recruiter
-    ):
-        recruiter.open_recruitment()
-        with pytest.raises(MTurkRecruiterException):
-            recruiter.open_recruitment()
-
-    def test_on_task_completion__returns_no_event_and_new_status(self, recruiter):
-        assert recruiter.on_task_completion() == {
-            "new_status": "recruiter_submission_started",
-        }
-
-    def test_current_hit_id_with_active_experiment(self, recruiter, fake_parsed_hit):
-        recruiter.open_recruitment()
-        assert recruiter.current_hit_id() == fake_parsed_hit["id"]
-
-    def test_current_hit_id_with_no_active_experiment(self, recruiter):
-        assert recruiter.current_hit_id() is None
-
-    def test_recruit_auto_recruit_on_recruits_for_current_hit(
-        self, fake_parsed_hit, recruiter
-    ):
-        recruiter.open_recruitment()
-        recruiter.recruit()
-
-        recruiter.mturkservice.extend_hit.assert_called_once_with(
-            fake_parsed_hit["id"], number=1, duration_hours=1.0
-        )
-
-    def test_recruit_auto_recruit_off_does_not_extend_hit(
-        self, fake_parsed_hit, recruiter
-    ):
-        recruiter.config["auto_recruit"] = False
-        recruiter.open_recruitment()
-        recruiter.recruit()
-
-        assert not recruiter.mturkservice.extend_hit.called
-
-    def test_recruit_no_current_hit_does_not_extend_hit(self, recruiter):
-        recruiter.recruit()
-
-        assert not recruiter.mturkservice.extend_hit.called
-
-    def test_recruit_extend_hit_error_is_logged_politely(self, recruiter):
-        from dallinger.mturk import MTurkServiceException
-
-        recruiter.open_recruitment()
-        recruiter.mturkservice.extend_hit.side_effect = MTurkServiceException("Boom!")
-        with mock.patch("dallinger.recruiters.logger") as mock_logger:
-            recruiter.recruit()
-
-        mock_logger.exception.assert_called_once_with("Boom!")
-
-    def test_reward_bonus_passes_only_whats_needed(self, a, recruiter):
-        participant = a.participant()
-        recruiter.reward_bonus(
-            participant=participant,
-            amount=2.99,
-            reason="well done!",
-        )
-
-        recruiter.mturkservice.grant_bonus.assert_called_once_with(
-            assignment_id=participant.assignment_id, amount=2.99, reason="well done!"
-        )
-
-    def test_reward_bonus_logs_exception(self, a, recruiter):
-        from dallinger.mturk import MTurkServiceException
-
-        participant = a.participant()
-        recruiter.mturkservice.grant_bonus.side_effect = MTurkServiceException("Boom!")
-        with mock.patch("dallinger.recruiters.logger") as mock_logger:
-            recruiter.reward_bonus(participant, 2.99, "fake reason")
-
-        mock_logger.exception.assert_called_once_with("Boom!")
-
-    def test_approve_hit(self, recruiter):
-        fake_id = "fake assignment id"
-        recruiter.approve_hit(fake_id)
-
-        recruiter.mturkservice.approve_assignment.assert_called_once_with(fake_id)
-
-    def test_approve_hit_logs_exception(self, recruiter):
-        from dallinger.mturk import MTurkServiceException
-
-        recruiter.mturkservice.approve_assignment.side_effect = MTurkServiceException(
-            "Boom!"
-        )
-        with mock.patch("dallinger.recruiters.logger") as mock_logger:
-            recruiter.approve_hit("fake-hit-id")
-
-        mock_logger.exception.assert_called_once_with("Boom!")
-
-    @pytest.mark.xfail
-    def test_close_recruitment(self, recruiter):
-        fake_parsed_hit_id = "fake HIT id"
-        recruiter.open_recruitment()
-        recruiter.close_recruitment()
-        recruiter.mturkservice.expire_hit.assert_called_once_with(fake_parsed_hit_id)
-
-    def test_compensate_worker(self, fake_parsed_hit, recruiter):
-        result = recruiter.compensate_worker(
-            worker_id="XWZ", email="w@example.com", dollars=10
-        )
-        assert result == {
-            "hit": fake_parsed_hit,
-            "qualification": {
-                "description": (
-                    "You have received a qualification to allow you to complete "
-                    "a compensation HIT from Dallinger for $10."
-                ),
-                "id": "QualificationType id",
-                "name": mock.ANY,
-            },
-            "email": {
-                "subject": "Dallinger Compensation HIT",
-                "sender": "test@example.com",
-                "recipients": ["w@example.com"],
-                "body": mock.ANY,  # Avoid overspecification
-            },
-        }
-
-    def test__assign_experiment_qualifications_creates_nonexistent_qualifications(
-        self, recruiter
-    ):
-        # Rationale for testing a "private" method is that it does all the actual
-        # work behind an async call from the public method.
-        recruiter._assign_experiment_qualifications(
-            "some worker id",
-            [
-                {"name": "One", "description": "Description of One"},
-                {"name": "Two", "description": "Description of Two"},
-            ],
-        )
-
-        assert recruiter.mturkservice.create_qualification_type.call_args_list == [
-            mock.call("One", "Description of One"),
-            mock.call("Two", "Description of Two"),
-        ]
-        assert recruiter.mturkservice.increment_qualification_score.call_args_list == [
-            mock.call(
-                "QualificationType id",
-                "some worker id",
-            ),
-            mock.call(
-                "QualificationType id",
-                "some worker id",
-            ),
-        ]
-
-    def test__assign_experiment_qualifications_assigns_existing_qualifications(
-        self, recruiter
-    ):
-        # Rationale for testing a "private" method is that it does all the actual
-        # work behind an async call from the public method.
-        from dallinger.mturk import DuplicateQualificationNameError
-
-        recruiter.mturkservice.create_qualification_type.side_effect = (
-            DuplicateQualificationNameError
-        )
-
-        recruiter._assign_experiment_qualifications(
-            "some worker id",
-            [
-                {"name": "One", "description": "Description of One"},
-                {"name": "Two", "description": "Description of Two"},
-            ],
-        )
-
-        assert (
-            recruiter.mturkservice.increment_named_qualification_score.call_args_list
-            == [mock.call("One", "some worker id"), mock.call("Two", "some worker id")]
-        )
-
-    def test_assign_experiment_qualifications_enques_work(self, recruiter, queue):
-        from dallinger.recruiters import _run_mturk_qualification_assignment
-
-        qualification_params = [
-            "some worker id",
-            [
-                {"name": "One", "description": "Description of One"},
-            ],
-        ]
-        recruiter.assign_experiment_qualifications(*qualification_params)
-
-        queue.enqueue.assert_called_once_with(
-            _run_mturk_qualification_assignment, *qualification_params
-        )
-
-    def test_rejects_questionnaire_from_returns_none_if_working(self, recruiter):
-        participant = mock.Mock(spec=Participant, status="working")
-        assert recruiter.rejects_questionnaire_from(participant) is None
-
-    def test_rejects_questionnaire_from_returns_error_if_already_submitted(
-        self, recruiter
-    ):
-        participant = mock.Mock(spec=Participant, status="submitted")
-        rejection = recruiter.rejects_questionnaire_from(participant)
-        assert "already sumbitted their HIT" in rejection
-
-    #
-    # Begin notify_duration_exceeded tests
-    #
-
-    def test_sets_participant_status_if_approved(self, a, recruiter):
-        recruiter.mturkservice.get_assignment.return_value = {"status": "Approved"}
-        participants = [a.participant()]
-
-        recruiter.notify_duration_exceeded(participants, datetime.now())
-
-        assert participants[0].status == "approved"
-
-    def test_sets_participant_status_if_rejected(self, a, recruiter):
-        recruiter.mturkservice.get_assignment.return_value = {"status": "Rejected"}
-        participants = [a.participant()]
-
-        recruiter.notify_duration_exceeded(participants, datetime.now())
-
-        assert participants[0].status == "rejected"
-
-    def test_sends_replacement_mturk_notification_if_resubmitted(
-        self, a, recruiter, queue
-    ):
-        recruiter.mturkservice.get_assignment.return_value = {"status": "Submitted"}
-        participants = [a.participant()]
-        from dallinger.recruiters import worker_function
-
-        recruiter.notify_duration_exceeded(participants, datetime.now())
-
-        queue.enqueue.assert_called_once_with(
-            worker_function,
-            "RecruiterSubmissionComplete",
-            participants[0].assignment_id,
-            None,
-        )
-        recruiter.notifies_admin.send.assert_called_once()
-
-    def test_notifies_researcher_if_resubmitted(self, a, recruiter):
-        recruiter.mturkservice.get_assignment.return_value = {"status": "Submitted"}
-        participants = [a.participant()]
-
-        recruiter.notify_duration_exceeded(participants, datetime.now())
-
-        recruiter.notifies_admin.send.assert_called_once()
-
-    def test_shuts_down_recruitment_if_no_status_from_mturk(
-        self, a, recruiter, requests
-    ):
-        recruiter.mturkservice.get_assignment.return_value = {"status": None}
-        participants = [a.participant()]
-
-        recruiter.notify_duration_exceeded(participants, datetime.now())
-
-        assert requests.patch.call_args[1]["data"] == '{"auto_recruit": "false"}'
-
-    def test_treats_mturk_exception_as_status_none(self, a, recruiter):
-        recruiter.mturkservice.get_assignment.side_effect = Exception("Boom!")
-
-        assert recruiter._mturk_status_for(mock.Mock()) is None
-
-    def test_sends_notification_missing_if_no_status_from_mturk(
-        self, a, recruiter, queue
-    ):
-        recruiter.mturkservice.get_assignment.return_value = {"status": None}
-        participants = [a.participant()]
-        from dallinger.recruiters import worker_function
-
-        recruiter.notify_duration_exceeded(participants, datetime.now())
-
-        queue.enqueue.assert_called_once_with(
-            worker_function, "NotificationMissing", participants[0].assignment_id, None
-        )
-
-    def test_notifies_researcher_when_hit_cancelled(self, a, recruiter):
-        recruiter.mturkservice.get_assignment.return_value = {"status": None}
-        participants = [a.participant()]
-
-        recruiter.notify_duration_exceeded(participants, datetime.now())
-
-        recruiter.notifies_admin.send.assert_called_once()
-
-    def test_no_assignment_on_mturk_expires_hit(self, a, recruiter):
-        recruiter.mturkservice.get_assignment.return_value = {"status": None}
-        participants = [a.participant()]
-
-        recruiter.notify_duration_exceeded(participants, datetime.now())
-
-        recruiter.mturkservice.expire_hit.assert_called_once_with(
-            participants[0].hit_id
-        )
-
-    def test_flag_prevents_disabling_autorecruit(self, a, recruiter, requests):
-        recruiter.mturkservice.get_assignment.return_value = {"status": None}
-        participants = [a.participant()]
-
-        recruiter.config.set("disable_when_duration_exceeded", False)
-        recruiter.notify_duration_exceeded(participants, datetime.now())
-
-        requests.patch.assert_not_called()
-
-    def test_flag_prevents_expiring_hit(self, a, recruiter):
-        recruiter.mturkservice.get_assignment.return_value = {"status": None}
-        participants = [a.participant()]
-
-        recruiter.config.set("disable_when_duration_exceeded", False)
-
-        recruiter.notify_duration_exceeded(participants, datetime.now())
-
-        recruiter.mturkservice.expire_hit.assert_not_called()
-
-    def test_validate_config_with_invalid_mode(self, a, recruiter):
-        recruiter.config["mode"] = "nonsense"
-
-        with pytest.raises(MTurkRecruiterException) as ex_info:
-            recruiter.validate_config()
-        assert ex_info.match('"nonsense" is not a valid mode')
-
-    def test_validate_config_assert_publishing(self, a, recruiter):
-        recruiter.config["publish_experiment"] = True
-        recruiter.validate_config()
-
-    def test_validate_config_assert_not_publishing(self, a, recruiter):
-        recruiter.config["publish_experiment"] = False
-        with pytest.raises(AssertionError) as ex_info:
-            recruiter.validate_config()
-        ex_info.match(
-            "MTurkRecruiter does not support delayed experiment publishing. Set `publish_experiment=true` in your experiment config!"
-        )
-
-    def test_validate_config_deploy(self, a, recruiter):
-        recruiter.validate_config(mode="live")
-
-    def test_validate_config_sandbox(self, a, recruiter):
-        recruiter.validate_config(mode="sandbox")
-
-
-class TestRedisTally:
-    @pytest.fixture
-    def redis_tally(self):
-        from dallinger.recruiters import RedisTally
-
-        return RedisTally()
-
-    def test_that_its_a_counter(self, redis_tally):
-        assert redis_tally.current == 0
-        redis_tally.increment(3)
-        assert redis_tally.current == 3
-
-
-@pytest.mark.usefixtures("active_config")
-class TestMTurkLargeRecruiter:
-    @pytest.fixture
-    def counter(self):
-        # We don't want to depend on redis in these tests.
-        class PrimitiveCounter:
-            _count = 0
-
-            def increment(self, count):
-                self._count += count
-
-            @property
-            def current(self):
-                return self._count
-
-        return PrimitiveCounter()
-
-    @pytest.fixture
-    def recruiter(self, active_config, counter, mturkservice, hit_id_store):
-        from dallinger.recruiters import MTurkLargeRecruiter
-
-        with mock.patch.multiple(
-            "dallinger.recruiters", os=mock.DEFAULT, get_base_url=mock.DEFAULT
-        ) as mocks:
-            mocks["get_base_url"].return_value = "http://fake-domain"
-            mocks["os"].getenv.return_value = "fake-host-domain"
-            active_config.extend({"mode": "sandbox"})
-            r = MTurkLargeRecruiter(counter=counter, store=hit_id_store)
-            r.mturkservice = mturkservice
-            return r
-
-    def test_open_recruitment_raises_error_if_experiment_in_progress(
-        self, fake_parsed_hit, recruiter
-    ):
-        recruiter.open_recruitment()
-        with pytest.raises(MTurkRecruiterException):
-            recruiter.open_recruitment()
-
-    def test_open_recruitment_ignores_participants_from_other_recruiters(
-        self, a, recruiter
-    ):
-        a.participant(recruiter_id="bot")
-        result = recruiter.open_recruitment(n=1)
-        assert len(result["items"]) == 1
-        recruiter.mturkservice.check_credentials.assert_called_once()
-
-    def test_open_recruitment_single_recruitee_actually_overrecruits(self, recruiter):
-        recruiter.open_recruitment(n=1)
-        recruiter.mturkservice.create_hit.assert_called_once_with(
-            question=MTurkQuestions.external(
-                ad_url="http://fake-domain/ad?recruiter=mturklarge"
-            ),
-            description="fake HIT description",
-            duration_hours=1.0,
-            experiment_id="TEST_EXPERIMENT_UID",
-            keywords=["kw1", "kw2", "kw3"],
-            lifetime_days=1,
-            max_assignments=10,
-            notification_url="http://fake-domain{}".format(SNS_ROUTE_PATH),
-            reward=0.01,
-            title="fake experiment title (dlgr-TEST_EXPERIMENT_UI)",
-            annotation="TEST_EXPERIMENT_UID",
-            qualifications=[
-                MTurkQualificationRequirements.min_approval(95),
-                MTurkQualificationRequirements.restrict_to_countries(["US"]),
-            ],
-        )
-
-    def test_open_recruitment_with_more_than_pool_size_uses_requested_count(
-        self, recruiter
-    ):
-        num_recruits = recruiter.pool_size + 1
-        recruiter.open_recruitment(n=num_recruits)
-        recruiter.mturkservice.create_hit.assert_called_once_with(
-            question=MTurkQuestions.external(
-                ad_url="http://fake-domain/ad?recruiter=mturklarge"
-            ),
-            description="fake HIT description",
-            duration_hours=1.0,
-            experiment_id="TEST_EXPERIMENT_UID",
-            keywords=["kw1", "kw2", "kw3"],
-            lifetime_days=1,
-            max_assignments=num_recruits,
-            notification_url="http://fake-domain{}".format(SNS_ROUTE_PATH),
-            reward=0.01,
-            title="fake experiment title (dlgr-TEST_EXPERIMENT_UI)",
-            annotation="TEST_EXPERIMENT_UID",
-            qualifications=[
-                MTurkQualificationRequirements.min_approval(95),
-                MTurkQualificationRequirements.restrict_to_countries(["US"]),
-            ],
-        )
-
-    def test_recruit_draws_on_initial_pool_before_extending_hit(
-        self, fake_parsed_hit, recruiter
-    ):
-        recruiter.open_recruitment(n=recruiter.pool_size - 1)
-        recruiter.recruit(n=1)
-
-        recruiter.mturkservice.extend_hit.assert_not_called()
-        recruiter.recruit(n=1)
-
-        recruiter.mturkservice.extend_hit.assert_called_once_with(
-            fake_parsed_hit["id"], duration_hours=1.0, number=1
-        )
-
-    def test_recruits_more_immediately_if_initial_recruitment_exceeds_pool_size(
-        self, fake_parsed_hit, recruiter
-    ):
-        recruiter.open_recruitment(n=recruiter.pool_size + 1)
-
-        recruiter.recruit(n=5)
-
-        recruiter.mturkservice.extend_hit.assert_called_once_with(
-            fake_parsed_hit["id"], duration_hours=1.0, number=5
-        )
-
-    def test_recruit_auto_recruit_off_does_not_extend_hit(self, recruiter):
-        recruiter.config["auto_recruit"] = False
-
-        recruiter.recruit()
-
-        assert not recruiter.mturkservice.extend_hit.called
 
 
 @pytest.mark.usefixtures("active_config", "db_session")
@@ -1876,3 +1192,104 @@ class TestMultiRecruiter:
             recruiter.close_recruitment()
             f1.assert_called_once()
             f2.assert_called_once()
+
+
+class TestProlificHitsFiltering:
+    def test_prolific_hits_filters_by_app_annotation(self, active_config, capsys):
+        from dallinger.prolific import ProlificService
+        from dallinger.recruiters import ProlificRecruiter
+
+        active_config.extend(
+            {"prolific_api_token": "tok", "prolific_api_version": "v1"}
+        )
+        service = ProlificService(
+            api_token="tok",
+            api_version="v1",
+            referer_header="https://example.com",
+        )
+        page_1 = {
+            "results": [
+                {
+                    "id": "study-1",
+                    "name": "Study One",
+                    "internal_name": "app-1",
+                    "status": "ACTIVE",
+                    "date_created": "2026-01-01T00:00:00Z",
+                },
+            ],
+            "_links": {"next": {"href": "https://api.prolific.com/studies/?page=2"}},
+        }
+        page_2 = {
+            "results": [
+                {
+                    "id": "study-2",
+                    "name": "Study Two",
+                    "internal_name": "app-2",
+                    "status": "ACTIVE",
+                    "date_created": "2026-01-02T00:00:00Z",
+                },
+            ],
+            "_links": {"next": {"href": None}},
+        }
+        recruiter = ProlificRecruiter()
+        with (
+            mock.patch.object(service, "_req", side_effect=[page_1, page_2]),
+            mock.patch.object(recruiter, "load_service", return_value=service),
+        ):
+            recruiter.hits(app="app-2", sandbox=False)
+
+        out = capsys.readouterr().out
+        assert "study-2" in out
+        assert "study-1" not in out
+
+
+class TestRemovedRecruiterReconciliation:
+    def test_run_status_check_skips_historical_mturk_participants(self):
+        from dallinger.recruiters import run_status_check
+
+        old_p = mock.Mock(recruiter_id="mturk")
+        active_p = mock.Mock(recruiter_id="hotair")
+        active_recruiter = mock.Mock()
+
+        with (
+            mock.patch("dallinger.recruiters.session") as mock_session,
+            mock.patch(
+                "dallinger.recruiters.by_name", return_value=active_recruiter
+            ) as mock_by_name,
+        ):
+            mock_session.query.return_value.all.return_value = [old_p, active_p]
+            run_status_check()
+
+        mock_by_name.assert_called_once_with("hotair")
+        active_recruiter.verify_status_of.assert_called_once_with([active_p])
+
+    def test_clock_run_check_skips_historical_mturk_participants(self, active_config):
+        from datetime import datetime, timedelta
+
+        from dallinger.heroku.clock import run_check
+
+        reference_time = datetime.now()
+        old_p = mock.Mock(
+            id=1,
+            status="working",
+            recruiter_id="mturk",
+            creation_time=reference_time - timedelta(hours=10),
+        )
+        active_p = mock.Mock(
+            id=2,
+            status="working",
+            recruiter_id="hotair",
+            creation_time=reference_time - timedelta(hours=10),
+        )
+        active_recruiter = mock.Mock()
+        active_config.extend({"duration": 0.1})
+
+        with mock.patch(
+            "dallinger.heroku.clock.recruiters.by_name", return_value=active_recruiter
+        ) as mock_by_name:
+            run_check([old_p, active_p], active_config, reference_time)
+
+        mock_by_name.assert_called_once_with("hotair")
+        active_recruiter.notify_duration_exceeded.assert_called_once_with(
+            [active_p], reference_time
+        )
