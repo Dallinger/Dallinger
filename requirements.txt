@@ -16,9 +16,9 @@ beautifulsoup4==4.15.0
     # via dallinger
 blinker==1.9.0
     # via flask
-boto3==1.45.0
+boto3==1.45.5
     # via dallinger
-botocore==1.45.0
+botocore==1.45.5
     # via
     #   boto3
     #   s3transfer
@@ -43,7 +43,7 @@ croniter==8.0.0
     # via rq
 cryptography==51.0.1
     # via paramiko
-faker==40.69.0
+faker==40.83.0
     # via dallinger
 flask==3.1.3
     # via
@@ -89,7 +89,7 @@ jmespath==1.1.0
     # via
     #   boto3
     #   botocore
-markdown-it-py==4.3.0
+markdown-it-py==4.4.0
     # via rich
 markupsafe==3.0.4
     # via
@@ -112,7 +112,7 @@ paramiko==5.1.0
     # via dallinger
 pexpect==4.9.0
     # via dallinger
-platformdirs==4.15.1
+platformdirs==4.16.0
     # via dallinger
 psutil==7.2.2
     # via dallinger
@@ -165,7 +165,7 @@ sniffio==1.3.1
     # via trio
 sortedcontainers==2.4.0
     # via trio
-soupsieve==4.1.5
+soupsieve==4.1.6
     # via beautifulsoup4
 sqlalchemy==1.4.54
     # via dallinger
@@ -173,8 +173,6 @@ tenacity==9.2.1
     # via dallinger
 termcolor==3.4.0
     # via yaspin
-timeago==1.0.16
-    # via dallinger
 trio==0.35.0
     # via
     #   selenium
@@ -188,9 +186,7 @@ typing-extensions==4.16.0
 tzdata==2026.6
     # via python-dateutil
 tzlocal==5.4.5
-    # via
-    #   apscheduler
-    #   dallinger
+    # via apscheduler
 ua-parser==1.0.2
     # via user-agents
 ua-parser-builtins==202610
@@ -203,7 +199,7 @@ urllib3==2.8.1
     #   selenium
 user-agents==2.2.0
     # via dallinger
-uv==0.13.15
+uv==0.14.0
     # via dallinger
 websocket-client==1.9.2
     # via selenium

@@ -42,9 +42,9 @@ beautifulsoup4==4.15.0
     #   nbconvert
 blinker==1.9.0
     # via flask
-boto3==1.45.0
+boto3==1.45.5
     # via dallinger
-botocore==1.45.0
+botocore==1.45.5
     # via
     #   boto3
     #   s3transfer
@@ -90,7 +90,7 @@ croniter==8.0.0
     # via rq
 cryptography==51.0.1
     # via paramiko
-debugpy==1.8.22
+debugpy==1.8.23
     # via ipykernel
 defusedxml==0.7.1
     # via
@@ -109,11 +109,11 @@ et-xmlfile==2.0.0
     # via openpyxl
 executing==2.3.0
     # via stack-data
-faker==40.69.0
+faker==40.83.0
     # via dallinger
 fastjsonschema==2.22.3
     # via nbformat
-filelock==4.6.1
+filelock==4.7.0
     # via
     #   python-discovery
     #   tox
@@ -246,7 +246,7 @@ jupyter-events==0.12.1
     # via jupyter-server
 jupyter-lsp==2.3.1
     # via jupyterlab
-jupyter-server==2.21.2
+jupyter-server==2.21.3
     # via
     #   jupyter-lsp
     #   jupyterlab
@@ -269,7 +269,7 @@ jupyterlab-widgets==3.0.17
     # via ipywidgets
 lark==1.3.1
     # via rfc3987-syntax
-markdown-it-py==4.3.0
+markdown-it-py==4.4.0
     # via
     #   mdit-py-plugins
     #   myst-parser
@@ -286,13 +286,13 @@ matplotlib-inline==0.2.2
     # via
     #   ipykernel
     #   ipython
-mdit-py-plugins==0.7.0
+mdit-py-plugins==0.8.0
     # via myst-parser
 mdurl==0.1.2
     # via markdown-it-py
 mistune==3.4.0
     # via nbconvert
-myst-parser==5.2.0
+myst-parser==5.2.1
     # via dallinger
 nbclient==0.11.0
     # via nbconvert
@@ -360,7 +360,7 @@ pexpect==4.9.0
     # via
     #   dallinger
     #   ipython
-platformdirs==4.15.1
+platformdirs==4.16.0
     # via
     #   dallinger
     #   jupyter-core
@@ -372,7 +372,7 @@ pluggy==1.7.0
     #   tox
 pre-commit==4.7.0
     # via dallinger
-prometheus-client==0.26.0
+prometheus-client==0.27.0
     # via jupyter-server
 prompt-toolkit==3.0.53
     # via
@@ -411,7 +411,7 @@ pynacl==1.6.2
     # via paramiko
 pypandoc==1.17
     # via dallinger
-pyproject-api==1.14.1
+pyproject-api==1.14.2
     # via tox
 pyproject-hooks==1.3.3
     # via build
@@ -434,7 +434,7 @@ python-dateutil==4.0.0
     #   heroku3
     #   jupyter-client
     #   pandas
-python-discovery==1.9.14
+python-discovery==1.9.15
     # via
     #   tox
     #   virtualenv
@@ -463,7 +463,7 @@ referencing==0.37.0
     #   jsonschema
     #   jsonschema-specifications
     #   jupyter-events
-regex==2026.12.10
+regex==2026.12.19
     # via parsimonious
 requests==2.34.2
     # via
@@ -493,7 +493,7 @@ rpds-py==2026.9.1
     #   referencing
 rq==3.1.0
     # via dallinger
-ruff==0.17.7
+ruff==0.17.8
     # via dallinger
 s3transfer==0.19.4
     # via boto3
@@ -513,7 +513,7 @@ snowballstemmer==3.2.1
     # via sphinx
 sortedcontainers==2.4.0
     # via trio
-soupsieve==4.1.5
+soupsieve==4.1.6
     # via beautifulsoup4
 sphinx==9.0.4
     # via
@@ -525,7 +525,7 @@ sphinx==9.0.4
     #   sphinxcontrib-spelling
 sphinx-js==5.0.3
     # via dallinger
-sphinx-rtd-theme==3.1.0
+sphinx-rtd-theme==3.1.1
     # via dallinger
 sphinxcontrib-applehelp==2.0.0
     # via sphinx
@@ -541,7 +541,7 @@ sphinxcontrib-qthelp==2.0.0
     # via sphinx
 sphinxcontrib-serializinghtml==2.0.0
     # via sphinx
-sphinxcontrib-spelling==8.0.2
+sphinxcontrib-spelling==8.1.0
     # via dallinger
 sqlalchemy==1.4.54
     # via dallinger
@@ -561,8 +561,6 @@ terminado==0.19.0
     # via
     #   jupyter-server
     #   jupyter-server-terminals
-timeago==1.0.16
-    # via dallinger
 tomli-w==1.2.0
     # via tox
 tornado==6.6.2
@@ -573,7 +571,7 @@ tornado==6.6.2
     #   jupyterlab
     #   notebook
     #   terminado
-tox==4.69.1
+tox==4.71.1
     # via dallinger
 traitlets==5.16.1
     # via
@@ -601,7 +599,7 @@ truststore==0.10.5
     # via
     #   httpcore2
     #   httpx2
-turbohtml==1.17.3
+turbohtml==1.17.5
     # via nbconvert
 typing-extensions==4.16.0
     # via
@@ -619,9 +617,7 @@ tzdata==2026.6
     #   arrow
     #   python-dateutil
 tzlocal==5.4.5
-    # via
-    #   apscheduler
-    #   dallinger
+    # via apscheduler
 ua-parser==1.0.2
     # via user-agents
 ua-parser-builtins==202610
@@ -637,9 +633,9 @@ urllib3==2.8.1
     #   selenium
 user-agents==2.2.0
     # via dallinger
-uv==0.13.15
+uv==0.14.0
     # via dallinger
-virtualenv==21.18.1
+virtualenv==21.19.0
     # via
     #   pre-commit
     #   tox
