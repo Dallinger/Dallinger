@@ -6,15 +6,12 @@ bargaining_seconds = 60
 rounds = 1
 chat = false
 
-[MTurk]
+[Recruiter]
+recruiter = hotair
 title = Bargaining
 description = Bargain with another player over the price of an item.
-keywords = Bargaining, Game
 base_payment = 1.00
-lifetime = 24
 duration = 0.1
-us_only = true
-approve_requirement = 95
 contact_email_on_error = dallinger-bargaining@mailinator.com
 ad_group = Bargaining
 organization_name = Monsters University

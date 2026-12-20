@@ -49,7 +49,7 @@ Common Sandbox Error
 ::
 
 
-    Launching the experiment on MTurk...
+    Launching the experiment...
     Error parsing response from /launch, check logs for details: <!DOCTYPE html>
         <html>
           <head>

@@ -135,6 +135,7 @@ class TestHerokuClockTasks:
     @pytest.fixture
     def recruiters(self):
         with mock.patch("dallinger.heroku.clock.recruiters") as mock_recruiters:
+            mock_recruiters.is_removed_recruiter.return_value = False
             yield mock_recruiters
 
     def test_check_db_for_missing_notifications_assembles_resources(self, run_check):

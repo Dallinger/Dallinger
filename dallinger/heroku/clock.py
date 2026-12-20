@@ -57,6 +57,13 @@ def run_check(participants, config, reference_time):
             recruiters_with_late_participants[p.recruiter_id].append(p)
 
     for recruiter_id, participants in recruiters_with_late_participants.items():
+        if recruiters.is_removed_recruiter(recruiter_id):
+            logging.getLogger(__name__).warning(
+                "Skipping duration check for %d participant(s) from removed recruiter %r.",
+                len(participants),
+                recruiter_id,
+            )
+            continue
         recruiter = recruiters.by_name(recruiter_id)
         recruiter.notify_duration_exceeded(participants, reference_time)
 

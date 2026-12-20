@@ -1146,7 +1146,6 @@ class TestSetupExperiment:
         assert found_in(os.path.join("templates", "error.html"), dst)
         assert found_in(os.path.join("templates", "error-complete.html"), dst)
         assert found_in(os.path.join("templates", "exit_recruiter.html"), dst)
-        assert found_in(os.path.join("templates", "exit_recruiter_mturk.html"), dst)
         assert found_in(os.path.join("templates", "launch.html"), dst)
 
         assert found_in(os.path.join("templates", "dashboard_lifecycle.html"), dst)
@@ -1154,7 +1153,6 @@ class TestSetupExperiment:
         assert found_in(os.path.join("templates", "dashboard_heroku.html"), dst)
         assert found_in(os.path.join("templates", "dashboard_home.html"), dst)
         assert found_in(os.path.join("templates", "dashboard_monitor.html"), dst)
-        assert found_in(os.path.join("templates", "dashboard_mturk.html"), dst)
 
         assert found_in(os.path.join("templates", "base", "ad.html"), dst)
         assert found_in(os.path.join("templates", "base", "consent.html"), dst)
@@ -1536,6 +1534,25 @@ class TestDeploySandboxSharedSetupNoExternalCalls:
         dsss(log=mock.Mock())
         heroku_mock.bootstrap.assert_called_once()
 
+    def test_passes_mode_to_recruiter_validation(
+        self, dsss, active_config, heroku_mock
+    ):
+        from dallinger.recruiters import HotAirRecruiter
+
+        active_config.extend({"mode": "sandbox", "recruiter": "hotair"})
+        with mock.patch.object(HotAirRecruiter, "validate_config") as validate:
+            dsss(log=mock.Mock())
+
+        validate.assert_called_once_with(config=active_config, mode="sandbox")
+
+    def test_missing_recruiter_fails_before_heroku_bootstrap(
+        self, dsss, heroku_mock, active_config
+    ):
+        active_config.extend({"mode": "sandbox", "recruiter": ""})
+        with pytest.raises(ValueError, match="No recruiter configured"):
+            dsss(log=mock.Mock())
+        heroku_mock.bootstrap.assert_not_called()
+
     def test_legacy_assembly_uses_exact_legacy_git_add(
         self, dsss, heroku_mock, fake_git
     ):
@@ -1583,7 +1600,6 @@ class TestDeploySandboxSharedSetupNoExternalCalls:
             dashboard_password="DUMBPASSWORD",
             smtp_password="fake email password",
             smtp_username="fake email username",
-            whimsical=True,
         )
 
     def test_adds_db_url_to_config(self, dsss, heroku_mock, active_config):
