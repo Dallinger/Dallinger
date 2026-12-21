@@ -4,7 +4,7 @@
     # via -r requirements.in
 ansi2html==1.9.5
     # via dallinger
-apscheduler==3.11.3
+apscheduler==3.11.4
     # via dallinger
 attrs==26.1.0
     # via

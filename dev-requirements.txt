@@ -10,7 +10,7 @@ anyio==4.16.0
     # via
     #   httpx2
     #   jupyter-server
-apscheduler==3.11.3
+apscheduler==3.11.4
     # via dallinger
 argon2-cffi==25.1.0
     # via jupyter-server
