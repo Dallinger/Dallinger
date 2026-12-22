@@ -598,8 +598,11 @@ Setting                           What it sets
     from the CPU queues one at a time, each in a process of its own, so a
     task that computes for long, such as an audio analysis, can't hold up the
     worker's other tasks, and it stops at its ``job_timeout`` (RQ's default
-    is 3 minutes). The CPU queues mirror the priority queues: ``cpu_high``,
-    ``cpu`` and ``cpu_low`` (for example
+    is 3 minutes). Each task's process starts as a copy of its CPU worker,
+    so an experiment can make tasks start sooner by loading what they use
+    once, in ``Experiment.cpu_worker_warm_up``, which each CPU worker calls
+    before its first task. The CPU queues mirror the priority queues:
+    ``cpu_high``, ``cpu`` and ``cpu_low`` (for example
     ``dallinger.db.get_queue("cpu_high")``), taken in that order. Default
     ``0``: then the ordinary workers run CPU tasks too, after their other
     queues. They can't stop a task at its ``job_timeout`` while it computes
