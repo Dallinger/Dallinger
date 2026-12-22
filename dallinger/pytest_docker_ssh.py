@@ -146,12 +146,15 @@ class DockerSSHServer:
         )
 
     def reset_remote_state(self):
+        """Remove remote containers, networks, volumes and ~/dallinger without pruning cached images."""
         cleanup_command = (
             "docker compose -f ~/dallinger/docker-compose.yml down -v >/dev/null 2>&1 || true; "
-            "docker ps -aq --filter 'name=^dlgr-' | xargs -r docker rm -f >/dev/null 2>&1 || true; "
+            "docker ps -aq | xargs -r docker rm -f >/dev/null 2>&1 || true; "
+            "docker container prune -f >/dev/null 2>&1 || true; "
             "docker network ls --filter 'name=^dallinger$' -q | xargs -r docker network rm >/dev/null 2>&1 || true; "
+            "docker network prune -f >/dev/null 2>&1 || true; "
             "docker volume ls --filter 'name=^dlgr-' -q | xargs -r docker volume rm >/dev/null 2>&1 || true; "
-            "docker system prune -af --volumes >/dev/null 2>&1 || true; "
+            "docker volume prune -af >/dev/null 2>&1 || true; "
             "rm -rf ~/dallinger >/dev/null 2>&1 || true"
         )
         self.run_ssh(cleanup_command, check=False)

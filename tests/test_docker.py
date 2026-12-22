@@ -1893,6 +1893,33 @@ def test_docker_ssh_server_teardown_runs_local_cleanup_after_ssh_timeout():
     server.remove_server.assert_called_once()
 
 
+def test_docker_ssh_reset_remote_state_preserves_pulled_images():
+    from dallinger.pytest_docker_ssh import DockerSSHServer
+
+    server = DockerSSHServer(
+        ssh_host="localhost",
+        ssh_port=2222,
+        ssh_user="root",
+        ssh_key_path=Path("/tmp/id_ed25519"),
+        home_dir=Path("/tmp/home"),
+        repo_root=Path("/tmp/repo"),
+        experiment_dir=Path("/tmp/exp"),
+        python_executable="python",
+    )
+
+    with mock.patch.object(server, "run_ssh") as run_ssh:
+        server.reset_remote_state()
+
+    run_ssh.assert_called_once()
+    cleanup_command = run_ssh.call_args.args[0]
+    assert "docker system prune" not in cleanup_command
+    assert "docker image prune" not in cleanup_command
+    assert "docker container prune -f" in cleanup_command
+    assert "docker network prune -f" in cleanup_command
+    assert "docker volume prune -af" in cleanup_command
+    assert "rm -rf ~/dallinger" in cleanup_command
+
+
 FRONTDOOR_CADDYFILE = (
     Path(__file__).parents[1] / "dallinger/docker/ssh_templates/Caddyfile.frontdoor"
 )
