@@ -152,7 +152,7 @@ honcho==2.0.0
     # via dallinger
 httpcore2==2.18.1
     # via httpx2
-httpx2==2.18.1
+httpx2==2.18.2
     # via jupyterlab
 identify==2.6.20
     # via pre-commit
