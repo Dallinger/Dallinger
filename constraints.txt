@@ -150,7 +150,7 @@ heroku3==5.2.1
     # via dallinger
 honcho==2.0.0
     # via dallinger
-httpcore2==2.18.1
+httpcore2==2.18.2
     # via httpx2
 httpx2==2.18.1
     # via jupyterlab
