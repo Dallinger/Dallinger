@@ -434,7 +434,7 @@ python-dateutil==4.0.0
     #   heroku3
     #   jupyter-client
     #   pandas
-python-discovery==1.9.14
+python-discovery==1.9.16
     # via
     #   tox
     #   virtualenv
