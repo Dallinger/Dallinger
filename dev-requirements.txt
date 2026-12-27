@@ -80,7 +80,7 @@ comm==0.2.3
     # via
     #   ipykernel
     #   ipywidgets
-coverage==7.18.0
+coverage==7.18.1
     # via
     #   coverage-pth
     #   dallinger
