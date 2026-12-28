@@ -645,7 +645,7 @@ virtualenv==21.18.1
     #   tox
 wcwidth==0.9.6
     # via prompt-toolkit
-webcolors==25.10.0
+webcolors==26.12.1
     # via jsonschema
 websocket-client==1.9.2
     # via
