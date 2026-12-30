@@ -122,6 +122,14 @@ model class. Finally, the layout of the visualization can be configured by custo
 a dictionary of
 `vis.js configuration options <https://visjs.github.io/vis-network/docs/network/#options>`__.
 
+In the dashboard database view, select the name of a column to sort by it, hide
+it or filter it. A filter shows the rows with the values that you tick, or the
+rows whose value contains a text. Filtered columns have a funnel icon, and the
+filters are listed above the table, where you can remove one or all of them. The
+address of the page contains the filters, so you can bookmark or share a view.
+**Export** writes all rows that match the filters, or only the selected rows if
+there are any.
+
 The dashboard database view can be customized by customizing the
 :attr:`~dallinger.models.SharedMixin.json_data` method on your model classes to
 add/modify data provided by each model to the dashboard views, or by modifying
@@ -144,6 +152,8 @@ the DataTables data returned by the
     .. automethod:: node_visualization_options
 
     .. automethod:: table_data
+
+    .. automethod:: table_column_values
 
     .. automethod:: dashboard_database_actions
        :noindex:

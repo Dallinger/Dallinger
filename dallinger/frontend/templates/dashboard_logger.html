@@ -119,7 +119,8 @@
          */
         function activateTooltips() {
             const tooltipTriggerList = document.querySelectorAll('[data-bs-toggle="tooltip"]');
-            [...tooltipTriggerList].map(tooltipTriggerEl => new bootstrap.Tooltip(tooltipTriggerEl, {
+            // Runs for each new line. A second tooltip on a row would leave an open one on the screen.
+            tooltipTriggerList.forEach(tooltipTriggerEl => bootstrap.Tooltip.getOrCreateInstance(tooltipTriggerEl, {
                 boundary: 'viewport',
                 sanitize: false,
                 html: true

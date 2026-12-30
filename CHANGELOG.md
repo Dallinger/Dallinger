@@ -26,9 +26,24 @@
 - Added `dallinger.recruiters.is_removed_recruiter` to identify retired MTurk
   recruiter names; background status and duration checks now skip historical
   MTurk participant rows with a warning instead of aborting active recruiters.
+- The dashboard's database view has a menu for each column, which opens when you
+  select the column's name. It sorts, hides or filters the column, by values or by
+  a text that the value contains. Filtered columns have an icon, and the filters
+  are listed above the table with a button that clears them all. The address of the
+  page contains the search, sorting, filters and hidden columns, so they survive a
+  reload and can be shared.
+- Added `Experiment.table_column_values`, which counts the values of one column.
+  A string in the `column_filters` of `Experiment.table_data` keeps the rows whose
+  value contains it.
 
 ### Fixed
 
+- **Export** in the dashboard's database view writes all rows that match the
+  filters. It wrote only the rows of the current page.
+- Filtering a column of the dashboard's database view by its empty value finds the
+  rows without a value.
+- Tooltips of the dashboard's logger no longer stay on the screen when a new line
+  arrives while one is open.
 - `dallinger hits` now lists Prolific studies across all pages. The `--app`
   filter works across all pages as well.
 - Fixed `dallinger docker deploy-image --image` option binding (`image_name`).
@@ -68,6 +83,9 @@
 
 ### Removed
 
+- Removed `Experiment.table_search_panes` and the filter panels below the
+  dashboard's database view, for which the server counted the values of every
+  column on each draw. Use `Experiment.table_column_values`.
 - Removed `dallinger.mturk`, `MTurkRecruiter`, `MTurkLargeRecruiter`,
   `MTurkRecruiterException`, `MTurkHITMessages`, `WhimsicalMTurkHITMessages`,
   `RedisTally`, `Recruiter.compensate_worker`, and the MTurk dashboard

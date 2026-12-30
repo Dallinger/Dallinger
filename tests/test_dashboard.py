@@ -811,7 +811,6 @@ class TestDashboardDatabase:
                     "data": {"_": "col1", "display": "col1_display"},
                     "name": "col1",
                     "render": "IGNORED",
-                    "searchPanes": {"whatever": "client"},
                 },
                 {"data": "col2"},
             ],
@@ -823,7 +822,6 @@ class TestDashboardDatabase:
         assert opts["serverSide"] is True
         assert opts["processing"] is True
         assert opts["deferRender"] is True
-        assert opts["searchPanes"]["serverSide"] is True
 
         # Defaults present
         assert isinstance(opts.get("buttons"), list)
@@ -835,56 +833,62 @@ class TestDashboardDatabase:
         cols = opts["columns"]
         assert cols[0]["data"] == "col1"
         assert "render" not in cols[0]
-        assert "searchPanes" not in cols[0]
         assert cols[0]["defaultContent"] == ""
 
         assert cols[1]["data"] == "col2"
         assert cols[1]["defaultContent"] == ""
 
-    def test_table_search_panes_object_type_and_threshold(self, a, db_session):
-        """Basic pane computation + special handling for object_type (type column)."""
+    @pytest.mark.parametrize(
+        "wanted, matches",
+        [
+            (["W_1"], {"W_1"}),
+            (["W_1", "wx2"], {"W_1", "wx2"}),
+            ("w_", {"W_1"}),  # Any case, and "_" is not a wildcard
+            ("w", {"W_1", "wx2"}),
+            ([], {"W_1", "wx2"}),
+        ],
+    )
+    def test_table_data_column_filters(self, a, db_session, wanted, matches):
         from dallinger.experiment_server.experiment_server import Experiment
 
+        a.participant(worker_id="W_1")
+        a.participant(worker_id="wx2")
+
+        page = Experiment().table_data(
+            start=0, length=10, column_filters={"worker_id": wanted}
+        )
+        assert {row["worker_id"] for row in page["data"]} == matches
+        assert page["filtered_count"] == len(matches)
+
+    def test_table_column_values(self, a, db_session):
+        from dallinger.experiment_server.experiment_server import Experiment
+
+        for worker_id, hit_id, property1 in [
+            ("W1", "H1", None),
+            ("W2", "H1", ""),
+            ("<b>", "H2", "x"),
+        ]:
+            a.participant(worker_id=worker_id, hit_id=hit_id).property1 = property1
+        db_session.flush()
         exp = Experiment()
 
-        a.participant(worker_id="W1", hit_id="H1")
-        a.participant(worker_id="W2", hit_id="H2")
+        def values(column, **kwargs):
+            answer = exp.table_column_values(column, **kwargs)
+            return {v["value"]: v["count"] for v in answer["values"]}, answer["more"]
 
-        pane_cols = ["object_type"]
-        panes = exp.table_search_panes(
-            table="participant",
-            polymorphic_identity=None,
-            search_value="",
-            pane_columns=pane_cols,
-            column_filters={},
-            threshold=0.99,
-            max_distinct=200,
-        )
+        assert values("hit_id") == ({"H1": 2, "H2": 1}, False)
+        assert values("hit_id", limit=1) == ({"H1": 2}, True)
+        assert values("hit_id", value_search="h2") == ({"H2": 1}, False)
+        assert values("no_such_column") == ({}, False)
 
-        assert "options" in panes
-        assert "object_type" in panes["options"]
-        opts = panes["options"]["object_type"]
-        assert any(o["label"] == o["value"].capitalize() for o in opts)
-        assert all({"label", "value", "total", "count"} <= set(o.keys()) for o in opts)
+        # The column's own filter does not hide its other values.
+        filters = {"hit_id": ["H2"], "worker_id": ["W1", "<b>"]}
+        assert values("hit_id", column_filters=filters) == ({"H1": 1, "H2": 1}, False)
 
-    def test_table_search_panes_escape_labels(self, a, db_session):
-        from dallinger.experiment_server.experiment_server import Experiment
-
-        a.participant(worker_id="<img src=x>", hit_id="H1")
-
-        panes = Experiment().table_search_panes(
-            table="participant",
-            polymorphic_identity=None,
-            search_value="",
-            pane_columns=["worker_id"],
-            column_filters={},
-            threshold=1.0,
-            max_distinct=200,
-        )
-
-        [option] = panes["options"]["worker_id"]
-        assert option["label"] == "&lt;img src=x&gt;"
-        assert option["value"] == "<img src=x>"
+        # An empty value and no value are one choice, which finds both.
+        assert values("property1") == ({"": 2, "x": 1}, False)
+        page = exp.table_data(start=0, length=10, column_filters={"property1": [""]})
+        assert {row["worker_id"] for row in page["data"]} == {"W1", "W2"}
 
     def test_table_columns_for_network_and_node(self, a, db_session):
         """Smoke-test columns for other tables and that schema order is preserved,
@@ -936,10 +940,29 @@ class TestDashboardDatabase:
             "recordsTotal",
             "recordsFiltered",
             "data",
-            "searchPanes",
         }
         assert isinstance(payload["data"], list)
         assert any(row.get("worker_id") == "ROUTE_TEST" for row in payload["data"])
+
+    def test_dashboard_database_filters_route(self, a, active_config, webapp_admin):
+        a.participant(worker_id="W1", hit_id="H1")
+        a.participant(worker_id="W2", hit_id="H2")
+
+        def post(**data):
+            return webapp_admin.post("/dashboard/database?table=participant", data=data)
+
+        filters = '{"worker_id": ["W2"]}'
+        rows = post(draw=1, column_filters=filters).get_json()["data"]
+        assert [row["worker_id"] for row in rows] == ["W2"]
+
+        answer = post(values_of="hit_id", column_filters=filters).get_json()
+        assert answer == {
+            "values": [{"value": "H2", "label": "H2", "count": 1}],
+            "more": False,
+        }
+
+        for invalid in ["{", "[]", '{"worker_id": 1}', '{"worker_id": [1]}']:
+            assert post(draw=1, column_filters=invalid).status_code == 400
 
     def test_table_without_polymorphic_identity_lists_all_rows(
         self, a, active_config, webapp_admin
@@ -975,13 +998,11 @@ class TestDashboardDatabase:
         assert [row["sound"] for row in data["data"]] == ["woof"]
         data = exp.table_data(0, 10, table=table, order_column="sound")
         assert [row["sound"] for row in data["data"]] == ["arf", "woof"]
-        panes = exp.table_search_panes(
-            table, None, "", ["sound"], {"sound": ["arf"]}, threshold=1
-        )
-        assert {o["value"]: o["count"] for o in panes["options"]["sound"]} == {
-            "arf": 1,
-            "woof": 0,
-        }
+        filters = {"sound": ["arf"]}
+        answer = exp.table_column_values("sound", table=table, column_filters=filters)
+        assert [v["value"] for v in answer["values"]] == ["arf", "woof"]
+        data = exp.table_data(0, 10, table=table, column_filters=filters)
+        assert [row["sound"] for row in data["data"]] == ["arf"]
 
     def test_table_without_polymorphic_identity_loads_subclass_rows_in_bulk(
         self, db_session
