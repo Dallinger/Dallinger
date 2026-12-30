@@ -2,7 +2,6 @@ import hmac
 import json
 import logging
 import os
-import re
 from copy import deepcopy
 from typing import Optional, Union
 from urllib.parse import urlencode
@@ -808,7 +807,7 @@ def logs_find_line_number():
 
 
 TABLE_DEFAULTS = {
-    "dom": "frtilBpP",
+    "dom": '<"database-toolbar"fB><"database-filters">rt<"database-footer"ilp>',
     "ordering": True,
     "searching": True,
     "select": True,
@@ -820,13 +819,6 @@ TABLE_DEFAULTS = {
     "columnDefs": [],
     "order": [],
     "data": [],
-    "searchPanes": {
-        "serverSide": True,
-        "viewCount": True,
-        "viewTotal": True,
-        "cascadePanes": True,
-        "threshold": 1.00,
-    },
     "buttons": [
         {
             "extend": "collection",
@@ -847,29 +839,24 @@ def prep_datatables_options(table_data):
         if isinstance(d, dict) and "_" in d:
             column["data"] = d["_"]
         column.pop("render", None)
-        # We will enable search panes per column if needed
-        column.pop("searchPanes", None)
         column.setdefault("defaultContent", "")
     datatables_options["columns"] = columns
     return datatables_options
 
 
-def parse_searchpanes_filters(args) -> dict[str, list[str]]:
-    """
-    Extract SearchPanes selections sent by DataTables when serverSide panes are enabled.
-    Accepts keys like: searchPanes[origin_id][0]=1 & searchPanes[contents][0]=Test
-    Returns: { 'origin_id': ['1'], 'contents': ['Test'] }
-    """
-    filters: dict[str, list[str]] = {}
-    for key in args.keys():
-        m = re.match(r"^searchPanes\[(.+?)\]\[\d+\]$", key)
-        if not m:
-            continue
-        col = m.group(1)
-        val = args.get(key)
-        if val is None or val == "":
-            continue
-        filters.setdefault(col, []).append(val)
+def parse_column_filters(text) -> dict:
+    """Read the filters that the database page sends, as in ``Experiment.table_data``."""
+    try:
+        filters = json.loads(text or "{}")
+        valid = isinstance(filters, dict) and all(
+            isinstance(wanted, str)
+            or (isinstance(wanted, list) and all(isinstance(v, str) for v in wanted))
+            for wanted in filters.values()
+        )
+    except ValueError:
+        valid = False
+    if not valid:
+        abort(400, "Invalid column_filters")
     return filters
 
 
@@ -919,45 +906,26 @@ def dashboard_database():
         }
     )
 
+    selection = {
+        "table": table,
+        "polymorphic_identity": polymorphic_identity,
+        "search_value": (request.values.get("search[value]") or "").strip(),
+        "column_filters": parse_column_filters(request.values.get("column_filters")),
+    }
+
+    # The filter menu of a column
+    if request.values.get("values_of") is not None:
+        return exp.table_column_values(
+            column=request.values["values_of"],
+            value_search=request.values.get("value_search", ""),
+            **selection,
+        )
+
     # DataTables server-side AJAX
     if request.values.get("draw") is not None:
         draw = int(request.values.get("draw", 1))
         start = int(request.values.get("start", 0))
         length = int(request.values.get("length", 10))
-        global_search_value = (request.values.get("search[value]") or "").strip()
-
-        # Collect column keys
-        col_keys = []
-        col_filters = parse_searchpanes_filters(request.values)
-
-        # DataTables sends contiguous indices so we stop at the first
-        # missing index
-        i = 0
-        while (
-            request.values.get(f"columns[{i}][data]") is not None
-            or request.values.get(f"columns[{i}][name]") is not None
-        ):
-            base = f"columns[{i}]"
-            key = request.values.get(f"{base}[name]") or request.values.get(
-                f"{base}[data]"
-            )
-            if key:
-                col_keys.append(key)
-
-                col_search = request.values.get(f"{base}[search][value]") or ""
-                is_regex = request.values.get(f"{base}[search][regex]") == "true"
-
-                if col_search:
-                    if (
-                        is_regex
-                        and col_search.startswith("^(")
-                        and col_search.endswith(")$")
-                    ):
-                        selected = [p for p in col_search[2:-2].split("|") if p]
-                    else:
-                        selected = [col_search]
-                    col_filters[key] = selected
-            i += 1
 
         # Ordering
         order_column = None
@@ -969,26 +937,11 @@ def dashboard_database():
         order_dir = (request.values.get("order[0][dir]", "asc") or "asc").lower()
 
         page = exp.table_data(
-            table=table,
-            polymorphic_identity=polymorphic_identity,
             start=start,
             length=length,
-            search_value=global_search_value,
             order_column=order_column if isinstance(order_column, str) else None,
             order_dir=order_dir,
-            column_filters=col_filters,
-        )
-
-        panes = exp.table_search_panes(
-            table=table,
-            polymorphic_identity=polymorphic_identity,
-            search_value=global_search_value,
-            pane_columns=col_keys,
-            column_filters=col_filters,
-            threshold=datatables_options.get("searchPanes", {}).get(
-                "threshold", TABLE_DEFAULTS["searchPanes"]["threshold"]
-            ),
-            max_distinct=200,
+            **selection,
         )
 
         return {
@@ -996,14 +949,13 @@ def dashboard_database():
             "recordsTotal": page["total_count"],
             "recordsFiltered": page["filtered_count"],
             "data": page["data"],
-            "searchPanes": panes,
         }
 
     # AJAX URL, this same endpoint with current query string
     current_url = request.path
     if request.query_string:
         current_url += "?" + request.query_string.decode("utf-8")
-    # Force POST to avoid very long query strings (SearchPanes etc.)
+    # Force POST to avoid very long query strings (filters etc.)
     datatables_options["serverMethod"] = "POST"
     datatables_options["ajax"] = {"url": current_url, "type": "POST"}
 

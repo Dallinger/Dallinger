@@ -1,7 +1,6 @@
 """The base experiment class."""
 
 import datetime
-import html
 import inspect
 import json
 import logging
@@ -1813,6 +1812,33 @@ class Experiment:
             attr = columns.get(key)
         return attr, label_fn, filter_fn
 
+    def _filter_table_query(
+        self, query, cls, table_obj, columns, search_value, column_filters
+    ):
+        """Apply the search and column filters described in :meth:`table_data`."""
+        if search_value:
+            attrs = (_column_attr(cls, c.name, columns) for c in table_obj.columns)
+            conditions = [
+                cast(attr, String).ilike(f"%{search_value}%")
+                for attr in attrs
+                if attr is not None
+            ]
+            if conditions:
+                query = query.filter(or_(*conditions))
+
+        for key, wanted in (column_filters or {}).items():
+            attr, _, to_db = self._resolve_table_attr(cls, key, columns)
+            if attr is None or not wanted:
+                continue
+            text = func.coalesce(cast(attr, String), "")
+            if isinstance(wanted, str):
+                query = query.filter(
+                    func.lower(text).contains(wanted.lower(), autoescape=True)
+                )
+            else:
+                query = query.filter(text.in_([to_db(value) for value in wanted]))
+        return query
+
     def table_data(
         self,
         start: int,
@@ -1822,7 +1848,7 @@ class Experiment:
         search_value: str = "",
         order_column: Optional[str] = None,
         order_dir: str = "asc",
-        column_filters: Optional[dict[str, list[str]]] = None,
+        column_filters: Optional[dict[str, Union[list[str], str]]] = None,
     ):
         """
         Generates server-side paginated DataTablesJS data for the experiment.
@@ -1841,6 +1867,9 @@ class Experiment:
         :param search_value: Global search string to filter results (default: "").
         :param order_column: Column name to sort by (default: None = primary key).
         :param order_dir: Sort direction, "asc" or "desc" (default: "asc").
+        :param column_filters: Filter for each column name: a list keeps the rows
+            with one of these values, where ``""`` also stands for no value, and a
+            string keeps the rows whose value contains it, in any case.
 
         :returns: A ``dict`` with keys:
             - ``data``: List of row dicts for the current page.
@@ -1862,26 +1891,9 @@ class Experiment:
 
         total_count = base.order_by(None).count()
 
-        # Global search
-        q = base
-        if search_value:
-            conds = []
-            for col in table_obj.columns:
-                attr = _column_attr(cls, col.name, columns)
-                if attr is not None:
-                    conds.append(cast(attr, String).ilike(f"%{search_value}%"))
-            if conds:
-                q = q.filter(or_(*conds))
-
-        # Apply SearchPanes column selections (exact match on string-cast)
-        column_filters = column_filters or {}
-        for key, selected in column_filters.items():
-            if not selected:
-                continue
-            attr, _, to_db = self._resolve_table_attr(cls, key, columns)
-            if attr is None:
-                continue
-            q = q.filter(cast(attr, String).in_([to_db(v) for v in selected]))
+        q = self._filter_table_query(
+            base, cls, table_obj, columns, search_value, column_filters
+        )
 
         filtered_count = q.order_by(None).count()
 
@@ -1931,142 +1943,73 @@ class Experiment:
             "filtered_count": filtered_count,
         }
 
-    def table_search_panes(
+    def table_column_values(
         self,
-        table: str,
-        polymorphic_identity: Optional[str],
-        search_value: str,
-        pane_columns: list[str],
-        column_filters: dict[str, list[str]],
-        threshold: float,
-        max_distinct: int = 200,
+        column: str,
+        table: str = "participant",
+        polymorphic_identity: Optional[str] = None,
+        search_value: str = "",
+        column_filters: Optional[dict[str, Union[list[str], str]]] = None,
+        value_search: str = "",
+        limit: int = 200,
     ):
         """
-        Compute SearchPanes options for the provided columns using server-side logic.
+        Count the values of one column, for its filter in the dashboard's
+        database view.
 
-        Mirrors client behavior:
-        - Applies global search and other panes' selections.
-        - For each column, first checks distinct count vs. threshold:
-        if distinct_count / filtered_rows > threshold or distinct_count > max_distinct,
-        the pane is omitted (empty list).
-        - Otherwise, returns {label, value, total, count} for that column.
+        Rows count if they match the search and the filters of the *other*
+        columns, so the values that the column's own filter leaves out can still
+        be added to it.
 
-        :param table: Table name.
-        :param polymorphic_identity: Optional polymorphic identity ('type' column filter).
+        :param column: Name of the column.
+        :param table: Name of the table (default: "participant").
+        :param polymorphic_identity: Restricts the rows as in :meth:`table_data`.
         :param search_value: Global search string.
-        :param pane_columns: Ordered list of column keys (from DataTables).
-        :param column_filters: Current pane selections: { key: [values...] }.
-        :param threshold: Pane display threshold (same as DataTables config).
-        :param max_distinct: Safety cap on distinct values per pane.
-        :returns: ``{"options": { <col_key>: [ {label,value,total,count}, ... ], ... }}``
+        :param column_filters: Filters as in :meth:`table_data`.
+        :param value_search: Return only the values that contain this text.
+        :param limit: Largest number of values to return, the most common first.
+
+        :returns: A ``dict`` with keys:
+            - ``values``: List of ``{"value", "label", "count"}``, where the value
+              ``""`` also stands for no value.
+            - ``more``: Whether the column has more values than ``limit``.
         """
         table_obj = Base.metadata.tables[table]
-        if polymorphic_identity == "None":
-            polymorphic_identity = None
-
-        if polymorphic_identity is None:
+        if polymorphic_identity in (None, "None"):
             cls = get_mapped_class(table_obj)
-            base = db.session.query(cls)
+            query = db.session.query(cls)
+            columns = table_obj.c
         else:
             cls = get_polymorphic_mapping(table_obj)[polymorphic_identity]
-            base = db.session.query(cls).filter(cls.type == polymorphic_identity)
-        columns = table_obj.c if polymorphic_identity is None else None
+            query = db.session.query(cls).filter(cls.type == polymorphic_identity)
+            columns = None
 
-        # Build q_global: global search ONLY (no panes)
-        def apply_global_search(q):
-            if not search_value:
-                return q
-            attrs = (_column_attr(cls, c.name, columns) for c in table_obj.columns)
-            conditions = [
-                cast(attr, String).ilike(f"%{search_value}%")
-                for attr in attrs
-                if attr is not None
-            ]
-            return q.filter(or_(*conditions)) if conditions else q
+        attr, to_label, _ = self._resolve_table_attr(cls, column, columns)
+        if attr is None:
+            return {"values": [], "more": False}
 
-        q_global = apply_global_search(base).order_by(None)
-        global_count = q_global.count()
-
-        # Build q_all: global search + ALL panes filters
-        q_all = q_global
-        for key, selected in (column_filters or {}).items():
-            if not selected:
-                continue
-            attr, _, to_db = self._resolve_table_attr(cls, key, columns)
-            if attr is not None:
-                q_all = q_all.filter(
-                    cast(attr, String).in_([to_db(v) for v in selected])
-                )
-
-        panes_options: dict[str, list[dict]] = {}
-
-        for key in pane_columns:
-            # Resolve the column attribute and label/value transforms
-            attr, to_label, to_db = self._resolve_table_attr(cls, key, columns)
-            if attr is None:
-                panes_options[key] = []
-                continue
-            attr_str = cast(attr, String)
-
-            # Always show if this pane currently has a selection
-            has_selection = bool((column_filters or {}).get(key))
-
-            # Eligibility: distincts under q_global (NOT q_all)
-            elig_vals = (
-                q_global.with_entities(attr_str.label("v"))
-                .group_by(attr_str)
-                .order_by(func.count().desc())
-                .limit(max_distinct + 1)
-                .all()
-            )
-            distinct_count = len(elig_vals)
-            ratio = (distinct_count / global_count) if global_count else 0.0
-
-            if not has_selection and (
-                distinct_count > max_distinct or ratio > threshold
-            ):
-                # Hide this pane (too many uniques)
-                panes_options[key] = []
-                continue
-
-            # Totals: q_global grouped
-            totals = (
-                q_global.with_entities(attr_str.label("val"), func.count().label("cnt"))
-                .group_by(attr_str)
-                .order_by(func.count().desc())
-                .limit(max_distinct)
-                .all()
-            )
-            totals_map = {("" if v is None else str(v)): int(cnt) for v, cnt in totals}
-
-            # Counts: q_all grouped
-            counts = (
-                q_all.with_entities(attr_str.label("val"), func.count().label("cnt"))
-                .group_by(attr_str)
-                .order_by(func.count().desc())
-                .limit(max_distinct)
-                .all()
-            )
-            counts_map = {("" if v is None else str(v)): int(cnt) for v, cnt in counts}
-
-            # Union (so badges show for all values)
-            values = set(totals_map) | set(counts_map)
-            col_opts: list[dict] = []
-            for raw in values:
-                label = to_label(raw)
-                value = label if key == "object_type" else raw
-                col_opts.append(
-                    {
-                        # SearchPanes inserts labels as HTML.
-                        "label": html.escape(label),
-                        "value": value,
-                        "total": totals_map.get(raw, 0),
-                        "count": counts_map.get(raw, 0),
-                    }
-                )
-            panes_options[key] = col_opts
-
-        return {"options": panes_options}
+        filters = {k: v for k, v in (column_filters or {}).items() if k != column}
+        if value_search:
+            filters[column] = value_search
+        query = self._filter_table_query(
+            query, cls, table_obj, columns, search_value, filters
+        )
+        text = func.coalesce(cast(attr, String), "").label("value")
+        counts = (
+            query.order_by(None)
+            .with_entities(text, func.count().label("count"))
+            .group_by(text)
+            .order_by(desc("count"), "value")
+            .limit(limit + 1)
+            .all()
+        )
+        return {
+            "values": [
+                {"value": value, "label": to_label(value), "count": count}
+                for value, count in counts[:limit]
+            ],
+            "more": len(counts) > limit,
+        }
 
     def table_columns(
         self,

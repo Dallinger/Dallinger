@@ -1,0 +1,197 @@
+/* The dashboard's database tables; see scripts/database-table.js. Colors come
+   from Bootstrap's variables, so that they follow the page's theme. */
+.database-toolbar,
+.database-footer,
+.database-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1rem;
+}
+
+.database-toolbar {
+    justify-content: space-between;
+}
+
+.database-filters {
+    gap: 0.375rem;
+}
+
+.database-filters:not(:empty) {
+    margin-top: 0.75rem;
+}
+
+.database-filter {
+    display: inline-flex;
+    gap: 0.5rem;
+    max-width: 24rem;
+}
+
+.database-filter > span:first-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.database-footer > .dataTables_paginate {
+    margin-left: auto !important;
+}
+
+.database-footer > .dataTables_info {
+    padding: 0 !important;
+}
+
+/* DataTables centers these on phones. */
+.database-toolbar > *,
+.database-footer > * {
+    text-align: left !important;
+}
+
+/* The name fills its cell, so that all of it opens the menu. */
+#database-table > thead > tr > th {
+    padding: 0;
+}
+
+.column-button {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    width: 100%;
+    padding: 0.5rem;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    white-space: nowrap;
+}
+
+.column-button:hover,
+.column-button[aria-expanded="true"] {
+    background: var(--bs-tertiary-bg);
+}
+
+.column-icon {
+    display: none;
+    line-height: 0;
+}
+
+.column-filtered .column-icon-filter,
+th[aria-sort] .column-icon-sort {
+    display: inline-flex;
+}
+
+/* DataTables' own arrows. */
+#database-table > thead > tr > th::before,
+#database-table > thead > tr > th::after {
+    display: none;
+}
+
+th[aria-sort="descending"] .column-icon-sort {
+    transform: rotate(180deg);
+}
+
+/* Holds its place, so that the columns do not move under the pointer. */
+.column-icon-menu {
+    display: inline-flex;
+    margin-left: auto;
+    opacity: 0;
+}
+
+.column-button:is(:hover, :focus-visible, [aria-expanded="true"]) .column-icon-menu {
+    opacity: 0.6;
+}
+
+.column-menu {
+    position: fixed;
+    inset: auto;
+    width: 18rem;
+    max-width: calc(100vw - 1rem);
+    margin: 0;
+    padding: 0.5rem;
+    border: 1px solid var(--bs-border-color);
+    border-radius: var(--bs-border-radius);
+    background: var(--bs-body-bg);
+    box-shadow: 0 0.5rem 1.5rem rgb(0 0 0 / 20%);
+    color: var(--bs-body-color);
+    font-size: 0.875rem;
+}
+
+.column-menu:popover-open {
+    display: flex;
+    flex-direction: column;
+}
+
+.column-menu-item {
+    display: block;
+    width: 100%;
+    padding: 0.35rem 0.5rem;
+    border: 0;
+    border-radius: var(--bs-border-radius-sm);
+    background: none;
+    color: inherit;
+    overflow-wrap: anywhere;
+    text-align: left;
+}
+
+.column-menu-item[hidden] {
+    display: none;
+}
+
+.column-menu-item:hover,
+.column-menu-values > label:hover {
+    background: var(--bs-tertiary-bg);
+}
+
+.column-menu-item[aria-pressed="true"]::after {
+    content: "✓";
+    float: right;
+}
+
+.column-menu > .form-control {
+    flex: none;
+    margin: 0.5rem 0 0.25rem;
+}
+
+.column-menu-values {
+    min-height: 0;
+    max-height: 18rem;
+    overflow-y: auto;
+}
+
+.column-menu-values > label {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.25rem 0.5rem;
+    border-radius: var(--bs-border-radius-sm);
+    cursor: pointer;
+}
+
+.column-menu-values .form-check-input {
+    flex: none;
+    margin: 0;
+}
+
+.column-menu-label {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.column-menu-empty,
+.column-menu-count,
+.column-menu-note {
+    color: var(--bs-secondary-color);
+}
+
+.column-menu-note {
+    margin: 0;
+    padding: 0.35rem 0.5rem 0;
+    font-size: 0.8125rem;
+}
+
+.column-menu-note:empty {
+    display: none;
+}
