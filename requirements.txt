@@ -6,7 +6,7 @@ ansi2html==1.9.5
     # via dallinger
 apscheduler==3.11.3
     # via dallinger
-attrs==26.1.0
+attrs==26.2.0
     # via
     #   outcome
     #   trio
