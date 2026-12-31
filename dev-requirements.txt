@@ -22,7 +22,7 @@ asttokens==3.0.2
     # via stack-data
 async-lru==2.5.0
     # via jupyterlab
-attrs==26.1.0
+attrs==26.2.0
     # via
     #   cattrs
     #   jsonschema
