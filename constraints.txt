@@ -499,7 +499,7 @@ s3transfer==0.19.4
     # via boto3
 selenium==4.55.0
     # via dallinger
-send2trash==2.2.0
+send2trash==2.3.0
     # via jupyter-server
 simple-websocket==1.1.0
     # via flask-sock
